@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>march8 serve</title>
+<style>
+:root {
+  --bg: #f7f6f2; --panel: #ffffff; --fg: #1d1d1f; --muted: #6d6c70;
+  --line: #e2dfd8; --accent: #2f62c8; --bad: #b8322a; --warn: #a86a12;
+  --code: #f1efe9; --pick: #e8eefc; --cell-l: 89%; --cell-s: 55%;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141416; --panel: #1b1b1e; --fg: #e7e5e1; --muted: #9b9aa0;
+    --line: #2d2d31; --accent: #82a8ff; --bad: #ff7a6e; --warn: #e2ab55;
+    --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141416; --panel: #1b1b1e; --fg: #e7e5e1; --muted: #9b9aa0;
+  --line: #2d2d31; --accent: #82a8ff; --bad: #ff7a6e; --warn: #e2ab55;
+  --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--fg); font: 14px/1.45 var(--ui);
+  display: grid; grid-template-rows: auto 1fr;
+}
+header {
+  display: flex; gap: 16px; align-items: baseline; padding: 8px 16px;
+  border-bottom: 1px solid var(--line); background: var(--panel);
+}
+header .name { font-weight: 600; }
+header .path { font-family: var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header .state { margin-left: auto; color: var(--muted); white-space: nowrap; }
+header .state b { font-weight: 600; color: var(--fg); }
+header .state .bad { color: var(--bad); }
+header button {
+  font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--fg); cursor: pointer;
+}
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+.editor { display: flex; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.gutter, textarea { font: 13px/20px var(--mono); padding: 12px 0; margin: 0; }
+.gutter {
+  min-width: 3.5em; padding-right: 10px; text-align: right; color: var(--muted);
+  overflow: hidden; user-select: none; white-space: pre; border-right: 1px solid var(--line);
+}
+textarea {
+  flex: 1; border: 0; outline: 0; resize: none; padding-left: 12px; padding-right: 12px;
+  background: transparent; color: var(--fg); white-space: pre; overflow: auto; tab-size: 2;
+}
+.views { overflow: auto; padding: 12px 16px 32px; min-height: 0; }
+h2 {
+  font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--muted); margin: 18px 0 8px;
+}
+h2:first-child { margin-top: 0; }
+code, .code { font-family: var(--mono); font-size: 13px; }
+.error {
+  border: 1px solid var(--bad); color: var(--bad); border-radius: 8px; padding: 8px 10px;
+  white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; margin-bottom: 8px;
+}
+.error a { color: inherit; }
+.quiet { color: var(--muted); }
+.stale { opacity: .5; }
+.diagram { overflow-x: auto; padding-bottom: 4px; }
+.diagram table { border-collapse: separate; border-spacing: 4px 3px; }
+.diagram th {
+  font: 500 13px var(--mono); text-align: left; vertical-align: bottom; white-space: nowrap;
+  padding: 2px 6px; border-radius: 5px; background: var(--code); cursor: pointer;
+  max-width: 22em; overflow: hidden; text-overflow: ellipsis;
+}
+.diagram th.head { background: transparent; color: var(--muted); }
+.diagram th.fails { color: var(--bad); box-shadow: inset 0 -2px var(--bad); }
+.diagram th.stops { color: var(--warn); box-shadow: inset 0 -2px var(--warn); }
+.diagram td { padding: 0; }
+.cell {
+  font: 12px var(--mono); padding: 2px 6px; border-radius: 4px; white-space: nowrap;
+  background: hsl(var(--h) var(--cell-s) var(--cell-l)); text-align: center;
+}
+.none { font: 12px var(--mono); color: var(--muted); text-align: center; }
+.note { font-size: 12px; white-space: nowrap; }
+.note.fails { color: var(--bad); }
+.note.stops { color: var(--warn); }
+.family .head { font-family: var(--mono); font-size: 13px; }
+.family .names { font-family: var(--mono); font-size: 13px; color: var(--muted); margin: 2px 0 6px 16px; }
+.family table { border-collapse: collapse; margin-left: 16px; }
+.family th { font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; padding: 2px 14px 2px 0; }
+.family td { font: 13px var(--mono); padding: 3px 14px 3px 0; vertical-align: top; white-space: pre-wrap; }
+.family tbody tr { cursor: pointer; }
+.family tbody tr:hover td { color: var(--accent); }
+.family tbody tr.here td { background: var(--pick); }
+.words { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.words a {
+  font: 12.5px var(--mono); padding: 1px 6px; border-radius: 5px; color: var(--fg);
+  text-decoration: none; background: var(--code); cursor: pointer;
+}
+.words a.here { background: var(--pick); color: var(--accent); }
+@media (max-width: 760px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+  .editor { border-right: 0; border-bottom: 1px solid var(--line); }
+  header { flex-wrap: wrap; }
+}
+</style>
+</head>
+<body>
+<header>
+  <span class="name">march8</span>
+  <span class="path" id="path"></span>
+  <span class="state" id="state"></span>
+  <button id="save" title="Ctrl-S">Save</button>
+</header>
+<main>
+  <div class="editor">
+    <div class="gutter" id="gutter">1</div>
+    <textarea id="ed" spellcheck="false" wrap="off" autocomplete="off"></textarea>
+  </div>
+  <div class="views" id="views"><p class="quiet">Reading…</p></div>
+</main>
+<script>
+"use strict";
+const ed = document.getElementById("ed");
+const gutter = document.getElementById("gutter");
+const viewsEl = document.getElementById("views");
+const stateEl = document.getElementById("state");
+let data = null, saved = "", seq = 0, timer = null, checking = false, lines = 0;
+
+// Text, safe in HTML.
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const cmp = (a, b) => a[0] - b[0] || a[1] - b[1];
+
+// A place in the text, line and column from 1, as an offset, and back.
+function offset([line, col]) {
+  const ls = ed.value.split("\n");
+  let o = 0;
+  for (let i = 0; i < line - 1 && i < ls.length; i++) o += ls[i].length + 1;
+  return o + col - 1;
+}
+function cursor() {
+  const before = ed.value.slice(0, ed.selectionStart).split("\n");
+  return [before.length, before[before.length - 1].length + 1];
+}
+function jump(at) {
+  const o = offset(at);
+  ed.focus();
+  ed.setSelectionRange(o, o);
+  const lh = parseFloat(getComputedStyle(ed).lineHeight) || 20;
+  ed.scrollTop = Math.max(0, (at[0] - 1) * lh - ed.clientHeight / 3);
+  render();
+}
+
+function numbers() {
+  const n = ed.value.split("\n").length;
+  if (n !== lines) {
+    lines = n;
+    gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+  }
+  gutter.scrollTop = ed.scrollTop;
+}
+
+function state() {
+  const [l, c] = cursor();
+  const mod = ed.value !== saved;
+  const err = data && data.error;
+  stateEl.innerHTML =
+    `${checking ? "checking · " : ""}` +
+    (err ? `<span class="bad">error</span> · ` : data ? "ok · " : "") +
+    `<b>${mod ? "modified" : "saved"}</b> · line ${l}, col ${c}`;
+}
+
+async function load() {
+  const j = await (await fetch("/source")).json();
+  document.getElementById("path").textContent = j.path;
+  document.title = j.path.split("/").pop() + " · march8";
+  ed.value = j.text;
+  saved = j.text;
+  numbers();
+  check();
+}
+
+async function check() {
+  const n = ++seq;
+  checking = true;
+  state();
+  try {
+    const j = await (await fetch("/views", { method: "POST", body: ed.value })).json();
+    if (n !== seq) return;
+    // While a bracket or a string is still open, nothing compiles: the last
+    // views stay, dimmed.
+    const open = j.error && !j.steps.length && data && data.steps.length;
+    data = open ? { ...data, error: j.error, stale: true } : j;
+  } catch (e) {
+    if (n !== seq) return;
+    data = { steps: [], tables: [], error: { message: "march8 serve is not answering: " + e, at: null } };
+  }
+  checking = false;
+  render();
+}
+
+async function save() {
+  const text = ed.value;
+  const r = await fetch("/save", { method: "POST", body: text });
+  const j = await r.json();
+  if (j.saved) saved = text;
+  else alert("Not saved: " + j.error);
+  state();
+}
+
+// The clause the cursor is in, or the last before it.
+function clauseAt(p) {
+  let best = null;
+  for (const c of data.steps) {
+    if (cmp(c.at, p) <= 0) {
+      if (cmp(p, c.end) <= 0) return c;
+      best = c;
+    }
+  }
+  return best || data.steps[0] || null;
+}
+
+// A type's color, the same each time it is seen: the core's own apart,
+// the rest spread around the wheel.
+const HUES = { i64: 215, "int#": 200, f64: 160, "dec#": 175, money: 125, "ratio#": 245,
+  string: 28, sym: 330, bool: 280, nil: 0, quote: 52, type: 300 };
+function hue(name) {
+  if (name in HUES) return HUES[name];
+  let h = 2166136261;
+  for (const ch of name) h = Math.imul(h ^ ch.codePointAt(0), 16777619);
+  return Math.round(((h >>> 0) * 137.508) % 360);
+}
+
+// Each step with the stack after it beneath, the deepest at the bottom,
+// so a value left in place stays on its row.
+function diagram(c) {
+  if (!c.steps) {
+    return `<p><code>${esc(c.text)} ;</code></p><p class="quiet">Checked where it is applied: it has no signature, or takes values for inputs.</p>`;
+  }
+  const deep = Math.max(1, ...c.steps.map(s => s.mark ? 0 : s.stack.length));
+  let h = `<div class="diagram"><table><tr>`;
+  c.steps.forEach((s, k) => {
+    const cls = [k === 0 ? "head" : "", s.mark || ""].join(" ");
+    h += `<th class="${cls}" data-at="${s.at}" title="${esc(s.text)}">${esc(s.text)}</th>`;
+  });
+  h += `</tr>`;
+  for (let r = 0; r < deep; r++) {
+    h += `<tr>`;
+    for (const s of c.steps) {
+      const d = deep - 1 - r;
+      if (s.mark) h += `<td></td>`;
+      else if (d < s.stack.length) h += `<td><div class="cell" style="--h:${hue(s.stack[d])}">${esc(s.stack[d])}</div></td>`;
+      else if (r === deep - 1 && s.stack.length === 0) h += `<td><div class="none">&lt; &gt;</div></td>`;
+      else h += `<td></td>`;
+    }
+    h += `</tr>`;
+  }
+  if (c.steps.some(s => s.mark)) {
+    h += `<tr>`;
+    for (const s of c.steps) {
+      const say = { fails: "fails here", stops: "checked where applied from here" }[s.mark];
+      h += `<td>${say ? `<div class="note ${s.mark}">${say}</div>` : ""}</td>`;
+    }
+    h += `</tr>`;
+  }
+  return h + `</table></div>`;
+}
+
+function family(t, c) {
+  let h = `<div class="family"><div class="head">${esc(t.head)}</div>`;
+  if (t.names) h += `<div class="names">${esc(t.names)}</div>`;
+  h += `<table>`;
+  if (t.columns.length > 1) h += `<thead><tr>${t.columns.map(col => `<th>${esc(col.title)}</th>`).join("")}</tr></thead>`;
+  h += `<tbody>`;
+  t.ats.forEach((at, k) => {
+    const here = c && cmp(at, c.at) === 0 ? "here" : "";
+    h += `<tr class="${here}" data-at="${at}">${t.columns.map(col => `<td>${esc(col.cells[k])}</td>`).join("")}</tr>`;
+  });
+  return h + `</tbody></table></div>`;
+}
+
+function render() {
+  state();
+  if (!data) return;
+  let h = "";
+  const e = data.error;
+  if (e) h += `<div class="error">${esc(e.message)}${e.at ? ` <a href="#" data-at="${e.at}">go</a>` : ""}</div>`;
+  const c = data.steps.length ? clauseAt(cursor()) : null;
+  h += `<div class="${data.stale ? "stale" : ""}"><h2>Stack</h2>`;
+  h += c ? diagram(c) : `<p class="quiet">No clauses yet. A clause with a signature, <code>sq: &lt; i64 &gt;. dup * ;</code>, shows its stack here.</p>`;
+  const t = c && data.tables.find(t => t.name === c.name);
+  if (t) h += `<h2>Table</h2>` + family(t, c);
+  if (data.tables.length) {
+    h += `<h2>Words</h2><div class="words">`;
+    h += data.tables.map(w => `<a class="${t && w.name === t.name ? "here" : ""}" data-at="${w.ats[0]}">${esc(w.name)}</a>`).join("");
+    h += `</div>`;
+  }
+  viewsEl.innerHTML = h + `</div>`;
+}
+
+viewsEl.addEventListener("click", ev => {
+  const el = ev.target.closest("[data-at]");
+  if (!el) return;
+  ev.preventDefault();
+  jump(el.dataset.at.split(",").map(Number));
+});
+ed.addEventListener("input", () => {
+  numbers();
+  state();
+  clearTimeout(timer);
+  timer = setTimeout(check, 250);
+});
+ed.addEventListener("scroll", () => { gutter.scrollTop = ed.scrollTop; });
+for (const ev of ["keyup", "click", "focus"]) ed.addEventListener(ev, render);
+ed.addEventListener("keydown", ev => {
+  if (ev.key === "Tab" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    ev.preventDefault();
+    document.execCommand("insertText", false, "  ");
+  }
+});
+document.addEventListener("keydown", ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === "s") {
+    ev.preventDefault();
+    save();
+  }
+});
+document.getElementById("save").addEventListener("click", save);
+window.addEventListener("beforeunload", ev => {
+  if (ed.value !== saved) ev.preventDefault();
+});
+load();
+</script>
+</body>
+</html>

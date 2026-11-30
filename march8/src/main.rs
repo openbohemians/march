@@ -71,6 +71,8 @@ const USAGE: &str =
                               stack after each step of its body
        march8 table           shows each word defined in stdin as a table of its clauses,
                               when each applies and what it does
+       march8 serve FILE      serves a page at 127.0.0.1 for writing FILE, its views beside
+                              it as it is typed; --port N, 8484 if not given
        FILE                   High Stack, or Low Stack if it ends in `.s4`
        --symbolic             reads the sources after it as Low Stack";
 
@@ -91,6 +93,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Each clause the source defines, the types on the stack after each
     // step of its body (doc/design/VIEWS.md 4).
+    // A page for writing a file with its views beside it (doc/design/
+    // VIEWS.md 6).
+    if args.peek().map(String::as_str) == Some("serve") {
+        args.next();
+        let mut path = None;
+        let mut port = 8484;
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--port" => port = args.next().ok_or("missing port")?.parse()?,
+                _ => path = Some(arg),
+            }
+        }
+        march8::serve::serve(&path.ok_or("usage: march8 serve FILE [--port N]")?, port)?;
+        return Ok(());
+    }
     // And each word, a table of its clauses (doc/design/VIEWS.md 5).
     if let Some(cmd @ ("view" | "table")) = args.peek().map(String::as_str) {
         let mut source = String::new();

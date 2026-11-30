@@ -162,22 +162,50 @@ pub fn quoted(s: &str, out: &mut String) {
 /// Steps written wider than this have their stack after them, unaligned.
 const STEP_WIDTH: usize = 32;
 
-/// Clauses as the stack view shows them (doc/design/VIEWS.md 4): each step
-/// of a body as written in `src`, beside the types on the stack after it,
-/// in a signature's brackets, so they read back as March. A clause checked
-/// only where it is applied is shown whole, and says so.
-pub fn views(views: &[View], src: &str, types: &Types) -> String {
+/// A clause as the stack view shows it (doc/design/VIEWS.md 4).
+pub struct Steps {
+    pub name: String,
+    pub at: Pos,
+    /// Where its `;` is written.
+    pub end: Pos,
+    /// The clause as written, on one line.
+    pub text: String,
+    /// Each step, the first the clause's head; none if it is checked only
+    /// where applied.
+    pub steps: Option<Vec<Step>>,
+}
+
+/// A step of a body as written, and the types on the stack after it.
+pub struct Step {
+    pub at: Pos,
+    pub text: String,
+    /// The types' names, the deepest first.
+    pub stack: Vec<String>,
+    /// `fails` where the check failed, `stops` where it stopped, the rest
+    /// checked where the clause is applied.
+    pub mark: Option<&'static str>,
+}
+
+/// Clauses as the stack view shows them: each step of a body as written in
+/// `src`, with the types on the stack after it. A step written as several
+/// tokens, `dup`'s `dup .`, is one, and so is a string or a bracket,
+/// `"ab"`'s `[ … ] str# !`: a step ends where its text is whole.
+pub fn steps(views: &[View], src: &str, types: &Types) -> Vec<Steps> {
     let lines: Vec<Vec<char>> = src.split('\n').map(|l| l.chars().collect()).collect();
-    let mut out = String::new();
+    let mut out = Vec::new();
     for v in views {
+        let text = between(&lines, v.at, v.end);
+        let (name, at, end) = (v.name.to_string(), v.at, v.end);
         let Some(steps) = &v.steps else {
-            let whole = between(&lines, v.at, v.end);
-            out.push_str(&format!("{whole} ;  -- checked where applied\n"));
+            out.push(Steps {
+                name,
+                at,
+                end,
+                text,
+                steps: None,
+            });
             continue;
         };
-        // A step written as several tokens, `dup`'s `dup .`, is one, and so
-        // is a string or a bracket, `"ab"`'s `[ … ] str# !`: a step ends
-        // where its text is whole.
         let mut shown: Vec<(Pos, Vec<Type>)> = Vec::new();
         let mut whole = true;
         for (k, s) in steps.iter().enumerate() {
@@ -201,18 +229,52 @@ pub fn views(views: &[View], src: &str, types: &Types) -> String {
             })
         };
         let (fails, stops) = (marked(v.fails), marked(v.stops));
-        let rows: Vec<(String, String)> = shown
+        let steps = shown
             .iter()
             .enumerate()
-            .map(|(k, (at, tys))| {
-                let to = shown.get(k + 1).map_or(v.end, |s| s.0);
+            .map(|(k, (at, tys))| Step {
+                at: *at,
+                text: between(&lines, *at, shown.get(k + 1).map_or(v.end, |s| s.0)),
+                stack: tys.iter().map(|&t| types.name(t)).collect(),
+                mark: match () {
+                    _ if fails == Some(k) => Some("fails"),
+                    _ if stops == Some(k) => Some("stops"),
+                    _ => None,
+                },
+            })
+            .collect();
+        out.push(Steps {
+            name,
+            at,
+            end,
+            text,
+            steps: Some(steps),
+        });
+    }
+    out
+}
+
+/// The stack view as text: each step beside the types on the stack after
+/// it, in a signature's brackets, so they read back as March. A clause
+/// checked only where it is applied is shown whole, and says so.
+pub fn views(views: &[View], src: &str, types: &Types) -> String {
+    let mut out = String::new();
+    for c in steps(views, src, types) {
+        let Some(steps) = &c.steps else {
+            out.push_str(&format!("{} ;  -- checked where applied\n", c.text));
+            continue;
+        };
+        let rows: Vec<(String, String)> = steps
+            .iter()
+            .enumerate()
+            .map(|(k, s)| {
                 let indent = if k == 0 { "" } else { "  " };
-                let stack = match () {
-                    _ if fails == Some(k) => "-- fails here".to_string(),
-                    _ if stops == Some(k) => "-- from here checked where applied".to_string(),
-                    _ => check_text(tys, types),
+                let stack = match s.mark {
+                    Some("fails") => "-- fails here".to_string(),
+                    Some(_) => "-- from here checked where applied".to_string(),
+                    None => names_text(&s.stack),
                 };
-                (format!("{indent}{}", between(&lines, *at, to)), stack)
+                (format!("{indent}{}", s.text), stack)
             })
             .collect();
         let width = rows
@@ -228,6 +290,14 @@ pub fn views(views: &[View], src: &str, types: &Types) -> String {
         out.push_str(";\n");
     }
     out
+}
+
+/// Types' names as a check writes them, `< i64 string >`.
+fn names_text(names: &[String]) -> String {
+    match names.is_empty() {
+        true => "< >".into(),
+        false => format!("< {} >", names.join(" ")),
+    }
 }
 
 /// Whether text holds whole strings and brackets, each closed that opens.
@@ -297,6 +367,8 @@ const COLUMN_WIDTH: usize = 44;
 /// A clause as the table view reads it from where it is written.
 #[derive(Default)]
 struct Row {
+    /// Where it is defined.
+    at: Pos,
     /// The types its signature names, as written.
     inputs: String,
     /// The names its guard gives its inputs, if it names them.
@@ -326,12 +398,29 @@ impl Row {
     }
 }
 
-/// Families as the table view shows them (doc/design/VIEWS.md 5): each
-/// word defined in `src`, its clauses a table of when each applies and
-/// what it does, in the order they are chosen, by types and then by
-/// guards in the order defined, one with no guard last, otherwise. What
-/// they share, inputs, names or what they leave, is written once above.
+/// A word as the table view shows it (doc/design/VIEWS.md 5).
+pub struct Table {
+    pub name: String,
+    /// What its clauses share, as March writes it: `sign: < i64 >. … < int# >.`.
+    pub head: String,
+    /// The names its clauses give their inputs, `[ num | … ]`.
+    pub names: Option<String>,
+    /// Each column's title and cells, a cell a clause.
+    pub columns: Vec<(&'static str, Vec<String>)>,
+    /// Where each clause is defined.
+    pub ats: Vec<Pos>,
+}
+
+/// Families as the table view shows them: each word defined in `src`, its
+/// clauses a table of when each applies and what it does, in the order
+/// they are chosen, by types and then by guards in the order defined, one
+/// with no guard last, otherwise. What they share, inputs, names or what
+/// they leave, is written once above.
 pub fn tables(views: &[View], src: &str, types: &Types) -> String {
+    families(views, src, types).iter().map(table_text).collect()
+}
+
+pub fn families(views: &[View], src: &str, types: &Types) -> Vec<Table> {
     let lines: Vec<Vec<char>> = src.split('\n').map(|l| l.chars().collect()).collect();
     let mut families: Vec<(&str, Vec<Row>)> = Vec::new();
     for v in views {
@@ -353,11 +442,10 @@ pub fn tables(views: &[View], src: &str, types: &Types) -> String {
             None => rows.push(r),
         }
     }
-    let mut out = String::new();
-    for (name, rows) in families {
-        out.push_str(&table(name, order(rows), types));
-    }
-    out
+    families
+        .into_iter()
+        .map(|(name, rows)| table(name, order(rows), types))
+        .collect()
 }
 
 /// Rows in the order they are chosen: by inputs as first written, and of
@@ -411,14 +499,10 @@ fn joined(a: &[Type], b: &[Type], types: &Types) -> Option<Vec<Type>> {
 
 /// Types as a check writes them, `< i64 string >`.
 fn check_text(ts: &[Type], types: &Types) -> String {
-    let names: Vec<String> = ts.iter().map(|&t| types.name(t)).collect();
-    match names.is_empty() {
-        true => "< >".into(),
-        false => format!("< {} >", names.join(" ")),
-    }
+    names_text(&ts.iter().map(|&t| types.name(t)).collect::<Vec<_>>())
 }
 
-fn table(name: &str, rows: Vec<Row>, types: &Types) -> String {
+fn table(name: &str, rows: Vec<Row>, types: &Types) -> Table {
     let first = &rows[0].inputs;
     let inputs = rows.iter().all(|r| r.inputs == *first).then_some(first);
     // What all the clauses that do not fail leave, if they leave one
@@ -442,16 +526,12 @@ fn table(name: &str, rows: Vec<Row>, types: &Types) -> String {
         .first()
         .filter(|f| named.iter().all(|n| n == *f))
         .cloned();
-    let mut out = format!("{name}:");
+    let mut head = format!("{name}:");
     if let Some(i) = inputs.as_ref().filter(|i| !i.is_empty()) {
-        out.push_str(&format!(" < {i} >."));
+        head.push_str(&format!(" < {i} >."));
     }
     if let Some(l) = &leaves {
-        out.push_str(&format!(" … {l}."));
-    }
-    out.push('\n');
-    if let Some(ns) = &names {
-        out.push_str(&format!("  [ {} | … ]\n", ns.join(" ")));
+        head.push_str(&format!(" … {l}."));
     }
     let mut columns: Vec<(&str, Vec<String>)> = Vec::new();
     if inputs.is_none() {
@@ -471,6 +551,22 @@ fn table(name: &str, rows: Vec<Row>, types: &Types) -> String {
         };
         columns.push(("leaves", rows.iter().map(cell).collect()));
     }
+    Table {
+        name: name.to_string(),
+        head,
+        names: names.map(|ns| format!("[ {} | … ]", ns.join(" "))),
+        columns,
+        ats: rows.iter().map(|r| r.at).collect(),
+    }
+}
+
+/// A table as text, its columns aligned.
+fn table_text(t: &Table) -> String {
+    let mut out = format!("{}\n", t.head);
+    if let Some(ns) = &t.names {
+        out.push_str(&format!("  {ns}\n"));
+    }
+    let columns = &t.columns;
     let widths: Vec<usize> = columns
         .iter()
         .map(|(title, cells)| {
@@ -496,7 +592,7 @@ fn table(name: &str, rows: Vec<Row>, types: &Types) -> String {
     if columns.len() > 1 {
         out.push_str(&line(columns.iter().map(|c| c.0).collect()));
     }
-    for k in 0..rows.len() {
+    for k in 0..t.ats.len() {
         out.push_str(&line(columns.iter().map(|c| c.1[k].as_str()).collect()));
     }
     out
@@ -569,6 +665,7 @@ fn wrapped(body: &[String]) -> Option<(Vec<String>, Vec<String>, Vec<String>)> {
 fn row(v: &View, lines: &[Vec<char>]) -> Row {
     let ws = words(&between(lines, v.at, v.end));
     let mut r = Row {
+        at: v.at,
         count: v.steps.as_ref().and_then(|s| s.first()).map(|s| s.1.len()),
         leaves: v.steps.as_ref().and_then(|s| s.last()).map(|s| s.1.clone()),
         broke: v.fails.is_some(),

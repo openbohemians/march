@@ -8,6 +8,7 @@ pub mod image;
 pub mod machine;
 pub mod prims;
 pub mod read;
+pub mod serve;
 pub mod show;
 pub mod stage;
 pub mod symbols;
@@ -130,9 +131,7 @@ impl Session {
     /// found as the clause is checked (doc/design/VIEWS.md 4). Of a source
     /// that fails, what it shows stops where it failed.
     pub fn view(&mut self, src: &str) -> (String, error::Result<()>) {
-        self.stage.views = Some(Vec::new());
-        let r = self.compile(src).map(|_| ());
-        let views = self.stage.views.take().unwrap_or_default();
+        let (views, r) = self.viewed(src);
         (show::views(&views, src, &self.stage.types), r)
     }
 
@@ -140,10 +139,16 @@ impl Session {
     /// as a table of its clauses, when each applies and what it does
     /// (doc/design/VIEWS.md 5).
     pub fn table(&mut self, src: &str) -> (String, error::Result<()>) {
+        let (views, r) = self.viewed(src);
+        (show::tables(&views, src, &self.stage.types), r)
+    }
+
+    /// Compiles source, without running it, and gives each clause it
+    /// defines as its check found it, for the views.
+    pub fn viewed(&mut self, src: &str) -> (Vec<stage::View>, error::Result<()>) {
         self.stage.views = Some(Vec::new());
         let r = self.compile(src).map(|_| ());
-        let views = self.stage.views.take().unwrap_or_default();
-        (show::tables(&views, src, &self.stage.types), r)
+        (self.stage.views.take().unwrap_or_default(), r)
     }
 
     /// The values on the stack, written by their types: `<2> 42 "abab"`.

@@ -1,0 +1,178 @@
+//! `march8 serve`: a page for writing March with its views beside it
+//! (doc/design/VIEWS.md 6). It serves one file, at 127.0.0.1 only: the
+//! page, the file, the views of what is typed, and saving it.
+
+use crate::Session;
+use crate::error::Pos;
+use crate::show::{self, Steps, Table};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+/// The page, in the binary so nothing needs hosting.
+const PAGE: &str = include_str!("serve.html");
+
+/// Requests read at most, so a stray one cannot fill memory.
+const BODY: usize = 16 << 20;
+
+/// Serves the file at `path` on `port` until stopped.
+pub fn serve(path: &str, port: u16) -> std::io::Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    println!("march8 serve: http://127.0.0.1:{port}/  {path}");
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        if let Err(e) = answer(&mut stream, path) {
+            eprintln!("march8 serve: {e}");
+        }
+    }
+    Ok(())
+}
+
+fn answer(stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let mut parts = line.split_whitespace();
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+            break;
+        }
+        if let Some((k, v)) = header.split_once(':')
+            && k.eq_ignore_ascii_case("content-length")
+        {
+            length = v.trim().parse().unwrap_or(0);
+        }
+    }
+    if length > BODY {
+        return reply(stream, "413 Too Large", "text/plain", "too large");
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    let body = String::from_utf8_lossy(&body);
+    match (method, target) {
+        ("GET", "/") => reply(stream, "200 OK", "text/html; charset=utf-8", PAGE),
+        ("GET", "/source") => {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let json = format!("{{\"path\":{},\"text\":{}}}", quote(path), quote(&text));
+            reply(stream, "200 OK", "application/json", &json)
+        }
+        ("POST", "/views") => reply(stream, "200 OK", "application/json", &views(&body)),
+        ("POST", "/save") => match std::fs::write(path, body.as_bytes()) {
+            Ok(()) => reply(stream, "200 OK", "application/json", "{\"saved\":true}"),
+            Err(e) => {
+                let json = format!("{{\"saved\":false,\"error\":{}}}", quote(&e.to_string()));
+                reply(stream, "500 Error", "application/json", &json)
+            }
+        },
+        _ => reply(stream, "404 Not Found", "text/plain", "no such page"),
+    }
+}
+
+fn reply(stream: &mut TcpStream, status: &str, kind: &str, body: &str) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body.as_bytes())?;
+    stream.flush()
+}
+
+/// The views of source, as JSON: each clause's steps, each word's table,
+/// and the error compiling it stopped at, if any. A fresh session each
+/// time, so what was typed before leaves nothing; a panic is an error.
+pub fn views(src: &str) -> String {
+    let run = std::panic::catch_unwind(|| {
+        let mut s = Session::new();
+        let (views, r) = s.viewed(src);
+        let types = &s.stage.types;
+        let steps = show::steps(&views, src, types);
+        let tables = show::families(&views, src, types);
+        let error = match r {
+            Ok(()) => "null".to_string(),
+            Err(e) => format!(
+                "{{\"message\":{},\"at\":{}}}",
+                quote(&e.to_string()),
+                e.pos.map_or("null".into(), at)
+            ),
+        };
+        format!(
+            "{{\"steps\":[{}],\"tables\":[{}],\"error\":{error}}}",
+            list(steps.iter().map(steps_json)),
+            list(tables.iter().map(table_json)),
+        )
+    });
+    run.unwrap_or_else(|_| {
+        "{\"steps\":[],\"tables\":[],\"error\":{\"message\":\"march8 panicked: a bug in march8\",\"at\":null}}".into()
+    })
+}
+
+fn steps_json(c: &Steps) -> String {
+    let steps = match &c.steps {
+        None => "null".into(),
+        Some(ss) => format!(
+            "[{}]",
+            list(ss.iter().map(|s| format!(
+                "{{\"at\":{},\"text\":{},\"stack\":[{}],\"mark\":{}}}",
+                at(s.at),
+                quote(&s.text),
+                list(s.stack.iter().map(|t| quote(t))),
+                s.mark.map_or("null".into(), quote)
+            )))
+        ),
+    };
+    format!(
+        "{{\"name\":{},\"at\":{},\"end\":{},\"text\":{},\"steps\":{steps}}}",
+        quote(&c.name),
+        at(c.at),
+        at(c.end),
+        quote(&c.text)
+    )
+}
+
+fn table_json(t: &Table) -> String {
+    let columns = list(t.columns.iter().map(|(title, cells)| {
+        format!(
+            "{{\"title\":{},\"cells\":[{}]}}",
+            quote(title),
+            list(cells.iter().map(|c| quote(c)))
+        )
+    }));
+    format!(
+        "{{\"name\":{},\"head\":{},\"names\":{},\"columns\":[{columns}],\"ats\":[{}]}}",
+        quote(&t.name),
+        quote(&t.head),
+        t.names.as_deref().map_or("null".into(), quote),
+        list(t.ats.iter().map(|&p| at(p)))
+    )
+}
+
+fn at(p: Pos) -> String {
+    format!("[{},{}]", p.line, p.col)
+}
+
+fn list(items: impl Iterator<Item = String>) -> String {
+    items.collect::<Vec<_>>().join(",")
+}
+
+/// Text as a JSON string.
+fn quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}

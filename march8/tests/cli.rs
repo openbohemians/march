@@ -185,6 +185,18 @@ fn view_shows_a_recursive_word_once() {
 }
 
 #[test]
+fn serve_gives_the_views_as_json() {
+    // What `march8 serve`'s page is sent: each clause's steps, each word's
+    // table, and the error compiling stopped at (doc/design/VIEWS.md 6).
+    let json = march8::serve::views("sq: < i64 >. dup * ;\n");
+    assert!(json.contains("\"text\":\"dup\",\"stack\":[\"i64\",\"i64\"],\"mark\":null"));
+    assert!(json.contains("\"head\":\"sq: < i64 >. … < i64 >.\""));
+    assert!(json.ends_with("\"error\":null}"));
+    let json = march8::serve::views("sq: < i64 >. [ dup ");
+    assert!(json.contains("\"error\":{\"message\":\"1:14: `[` is never closed\",\"at\":[1,14]}"));
+}
+
+#[test]
 fn lower_writes_symbolic_forth() {
     // Every application a dot, `!` converting (doc/design/TYPES.md 2.2), and
     // a number a symbol given its kind (doc/design/SYMBOLIC-FORTH.md 6.7).

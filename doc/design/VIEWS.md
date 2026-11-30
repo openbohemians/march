@@ -1,7 +1,7 @@
 # Views
 
 Status: decided 2026-11-30 (Thomas: "That sounds spot on."). The views
-of sections 4 and 5 built the same day.
+of sections 4 and 5, and the page of section 6, built the same day.
 
 ## 1. Why
 
@@ -151,14 +151,39 @@ use-step: < naming tok string i64 string >. … < naming >.
 It is read from where each clause is written, with what the stack view
 found: nothing new is kept for it.
 
-## 6. Next
+## 6. The page
+
+The views so far are run after writing; the page shows them as it goes
+on, typing in and views out (section 2). Thomas: "yes. that's a good
+start" (2026-11-30).
+
+Built 2026-11-30: `march8 serve FILE [--port N]` serves a page at
+127.0.0.1, 8484 if no port is given: the file on the left, with line
+numbers; on the right, for the clause the cursor is in, the stack drawn
+under each step, then its word's table, then every word defined. The
+views follow the text a quarter of a second after typing stops; Ctrl-S
+saves the file.
+
+- **The stack drawn,** not listed: each step written across the top, the
+  types after it below, the deepest at the bottom, so a value left in
+  place stays on its row, and each type its own color, the core's apart.
+  A check that fails or stops marks its step.
+- **Everything is a way back to the text:** a step, a table's row, a word
+  or an error takes the cursor to where it is written.
+- **While a bracket or a string is open,** nothing compiles, so the last
+  views stay, dimmed, under the error.
+- **It is small:** the server is Rust's own library, the page is in the
+  binary, and each request compiles what is typed in a fresh session,
+  about 10 ms, `compiler/lower.march` about 700 for both views.
+
+## 7. Next
 
 1. The steps inside a bracket applied where it is written, `[ … ] .`,
    which most of `lower.march`'s bodies are.
 2. A clause with no signature viewed for inputs given, as it would be
    checked where applied.
 3. The store: words by the hash of their Low Stack, names as labels.
-4. Forms.
+4. Forms, on the page: a word edited as its table.
 
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not
 committed, waits on this: it becomes a question of how a view shows a

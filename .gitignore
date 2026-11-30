@@ -9,3 +9,4 @@
 
 # Used after the current Rust prototype is promoted to the repository root.
 /target/
+/.ai/

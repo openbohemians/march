@@ -55,6 +55,35 @@ pub enum Val {
     Many,
 }
 
+/// Where a view's last step is, or its clause if it has none.
+fn end_of(v: &View) -> Pos {
+    v.steps
+        .as_ref()
+        .and_then(|s| s.last())
+        .map_or(v.at, |s| s.0)
+}
+
+/// A clause as the stack view shows it (doc/design/VIEWS.md 4): the types
+/// on the stack after each step of its body, as its check found them.
+#[derive(Clone, Debug)]
+pub struct View {
+    pub name: Rc<str>,
+    pub at: Pos,
+    /// Where its `;` is written.
+    pub end: Pos,
+    /// Where each step is written and the types on the stack after it, the
+    /// deepest first; the first, at the clause, its inputs. None if it was
+    /// not checked where defined.
+    pub steps: Option<Vec<(Pos, Vec<Type>)>>,
+    /// Where its check failed, if it did.
+    pub fails: Option<Pos>,
+    /// Where its check stopped, at a value known only as the program runs,
+    /// the rest checked where it is applied.
+    pub stops: Option<Pos>,
+    /// What it leaves, if its last check says.
+    pub outs: Option<Vec<Type>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Jdg {
     pub ty: Type,
@@ -896,6 +925,14 @@ pub struct Stage {
     spaces: HashSet<Rc<str>>,
     /// Set while a typed clause is checked as it is defined.
     checking: u32,
+    /// The clauses defined, as the stack view shows them, while it is asked
+    /// for.
+    pub views: Option<Vec<View>>,
+    /// The body being viewed, by where its tokens are, and how many runs
+    /// of it are under way: only the first is viewed, not one a recursive
+    /// word compiled inside it makes.
+    viewing: Option<usize>,
+    view_runs: u32,
     /// Each namespace's import and export: the paths they name.
     imports: HashMap<Rc<str>, Rc<[Rc<str>]>>,
     exports: HashMap<Rc<str>, Rc<[Rc<str>]>>,
@@ -1220,6 +1257,9 @@ impl Stage {
             pending: HashSet::new(),
             spaces: HashSet::new(),
             checking: 0,
+            views: None,
+            viewing: None,
+            view_runs: 0,
             imports: HashMap::new(),
             exports: HashMap::new(),
             patterns: HashMap::new(),
@@ -1408,9 +1448,18 @@ impl Stage {
 
     /// Evaluates code, its names expanded where it was written.
     pub fn run(&mut self, toks: &[Token]) -> Result<()> {
+        let viewed = self.viewing == Some(toks.as_ptr() as usize);
+        self.view_runs += u32::from(viewed);
+        let r = self.run_tokens(toks);
+        self.view_runs -= u32::from(viewed);
+        r
+    }
+
+    fn run_tokens(&mut self, toks: &[Token]) -> Result<()> {
         let mut i = 0;
         while i < toks.len() {
             let t = &toks[i];
+            let at = t.pos;
             self.pos = t.pos;
             self.steps += 1;
             if self.steps > STEPS {
@@ -1446,9 +1495,25 @@ impl Stage {
                     ));
                 }
             }
+            if self.viewing == Some(toks.as_ptr() as usize) && self.view_runs == 1 {
+                self.view_step(at);
+            }
             i += 1;
         }
         Ok(())
+    }
+
+    /// Notes the types on the stack after a step of the body being viewed.
+    fn view_step(&mut self, at: Pos) {
+        let tys = self.stack.iter().map(|j| j.ty).collect();
+        if let Some(steps) = self
+            .views
+            .as_mut()
+            .and_then(|v| v.last_mut())
+            .and_then(|v| v.steps.as_mut())
+        {
+            steps.push((at, tys));
+        }
     }
 
     /// `.`: applies the value on top.
@@ -2662,6 +2727,7 @@ impl Stage {
     /// `num: < i64 f64 or > ;`.
     fn semicolon(&mut self) -> Result<()> {
         let usage = "`;` takes a name, then a quotation, a type or a symbol";
+        let end = self.pos;
         let mut value = self.stack.pop().expect("matched");
         let (name, named_at) = match self.pop() {
             Ok(Jdg {
@@ -2846,6 +2912,8 @@ impl Stage {
             self.reaching(s, &q)
         });
         let core = self.core;
+        // Where the `;` is, for the stack view.
+        self.pos = end;
         self.define(
             &name,
             Clause {
@@ -6151,8 +6219,35 @@ impl Stage {
             ins.iter()
                 .all(|&t| !self.types.is_pattern(t) && !self.types.compile_time_only(t))
         });
-        if typed
-            && let Err(e) = self.check(name, &c)
+        let viewed = !self.core && self.views.is_some();
+        if viewed {
+            let steps = typed.then(|| vec![(c.at, c.sig.as_ref().expect("typed").ins.clone())]);
+            let (at, end) = (c.at, self.pos);
+            let view = View {
+                name: name.clone(),
+                at,
+                end,
+                steps,
+                fails: None,
+                stops: None,
+                outs: c.sig.as_ref().and_then(|s| s.outs.clone()),
+            };
+            self.views.as_mut().expect("viewed").push(view);
+            self.viewing = typed.then(|| c.body.as_ptr() as usize);
+        }
+        let checked = if typed { self.check(name, &c) } else { Ok(()) };
+        self.viewing = None;
+        if let Err(e) = &checked
+            && viewed
+            && let Some(v) = self.views.as_mut().and_then(|v| v.last_mut())
+        {
+            let at = e.pos.or(Some(end_of(v)));
+            match e.kind {
+                Kind::Unknown => v.stops = at,
+                _ => v.fails = at,
+            }
+        }
+        if let Err(e) = checked
             && e.kind != Kind::Unknown
         {
             self.word(name).clauses = before;

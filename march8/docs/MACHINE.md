@@ -921,7 +921,8 @@ norm: < point >. [ p | p.x dup * p.y dup * + sqrt ] . ;
 - **A record type is a map of types:** `;` in braces makes an entry of
   the map around it, a field, `{ x: < f64 > ; }`; in a bracket a field's
   type is written bare, `< { x: f64 y: f64 } >`. Known by its fields, so
-  two of the same fields are one type, and a name given one is an alias.
+  two of the same fields are one type, and a name given one is an alias;
+  it shows by the first name given it, `< point >` (2026-11-30).
 - **A clause that wants a record makes one** of an undecided literal,
   each value converted as it would be alone, at run time too, its cells
   already the record's; one of the wrong fields, missing, extra or of
@@ -1338,6 +1339,40 @@ superscript digits, `dup_2` as `dup₂` and `+^4` as `+⁴`, before any marks
 and in code only. The reader reads them back, so a name's spelling is the
 one typed, `dup₂` and `dup\_2` both being `dup_2`
 (doc/design/SYMBOLIC-FORTH.md 23).
+
+`march8 view` shows each clause defined in stdin with the types on the
+stack after each step of its body, as `;` found them checking it
+(doc/design/VIEWS.md 4), without running anything; `:view SRC` does the
+same in the REPL. A string or a bracket is one step; a clause that fails
+shows the stack up to the step that fails; one with no signature, or
+with values for inputs, is checked where it is applied, and says so.
+
+```sh
+echo 'hyp: < f64 f64 >. dup * swap dup * + sqrt ;' | march8 view
+# hyp: < f64 f64 >.  < f64 f64 >
+#   dup              < f64 f64 f64 >
+#   *                < f64 f64 >
+#   swap             < f64 f64 >
+#   dup              < f64 f64 f64 >
+#   *                < f64 f64 >
+#   +                < f64 >
+#   sqrt             < f64 >
+# ;
+```
+
+`march8 table` shows each word defined in stdin as a table of its clauses
+(doc/design/VIEWS.md 5), `:table SRC` in the REPL: a row a clause, when it
+applies and what it does, in the order they are chosen, and what the rows
+share, inputs, names and what they leave, written once above.
+
+```sh
+printf 'sign: < i64 [ num | num 0 gt ] ? >. drop 1 ;\nsign: < i64 >. drop 0 ;\n' | march8 table
+# sign: < i64 >. … < int# >.
+#   [ num | … ]
+#   when       then
+#   num 0 gt   drop 1
+#   otherwise  drop 0
+```
 
 ## Errors
 

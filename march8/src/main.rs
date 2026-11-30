@@ -67,6 +67,10 @@ const USAGE: &str =
        march8 fmt             rewrites `\\name` escapes as symbols, and `dup_2` and `+^4`
                               as `dup₂` and `+⁴`, stdin to stdout
        march8 lower           writes High Stack, `.march`, as Low Stack, `.s4`, stdin to stdout
+       march8 view            shows each clause defined in stdin, with the types on the
+                              stack after each step of its body
+       march8 table           shows each word defined in stdin as a table of its clauses,
+                              when each applies and what it does
        FILE                   High Stack, or Low Stack if it ends in `.s4`
        --symbolic             reads the sources after it as Low Stack";
 
@@ -83,6 +87,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)?;
         let toks = march8::read::read(&source, &march8::symbols::Symbols::standard())?;
         println!("{}", march8::read::lower(&toks));
+        return Ok(());
+    }
+    // Each clause the source defines, the types on the stack after each
+    // step of its body (doc/design/VIEWS.md 4).
+    // And each word, a table of its clauses (doc/design/VIEWS.md 5).
+    if let Some(cmd @ ("view" | "table")) = args.peek().map(String::as_str) {
+        let mut source = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)?;
+        let mut s = Session::new();
+        let (shown, r) = match cmd {
+            "view" => s.view(&source),
+            _ => s.table(&source),
+        };
+        print!("{shown}");
+        r?;
         return Ok(());
     }
     let mut s = Session::new();
@@ -168,6 +187,8 @@ fn repl(s: &mut Session, mut types: bool) -> Result<(), Box<dyn std::error::Erro
                     println!(
                         ":types     show or hide the stack's types\n\
                          :code SRC  the code SRC compiles to, without running it\n\
+                         :view SRC  each clause SRC defines, the stack's types after each step\n\
+                         :table SRC each word SRC defines, a table of its clauses\n\
                          :quit      leave"
                     );
                     continue;
@@ -176,6 +197,18 @@ fn repl(s: &mut Session, mut types: bool) -> Result<(), Box<dyn std::error::Erro
                     match s.compile(&c[":code ".len()..]) {
                         Ok((ops, _)) => print_code(s, ops),
                         Err(e) => println!("Error: {e}"),
+                    }
+                    continue;
+                }
+                c if c.starts_with(":view ") || c.starts_with(":table ") => {
+                    let (shown, r) = match c.split_once(' ') {
+                        Some((":view", src)) => s.view(src),
+                        Some((_, src)) => s.table(src),
+                        None => unreachable!("a space"),
+                    };
+                    print!("{shown}");
+                    if let Err(e) = r {
+                        println!("Error: {e}");
                     }
                     continue;
                 }

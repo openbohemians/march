@@ -42,17 +42,12 @@ fn a_record_type_is_a_map_of_types() {
     // entries; written in a bracket, its fields are types already.
     let mut s = Session::new();
     s.eval(POINT).unwrap();
+    // Named, it shows by its name.
     s.eval("{ x: 1 y: 2 } point !").unwrap();
-    assert_eq!(
-        s.show_typed(),
-        "<1> { x' 1.0 y' 2.0 } < { x: f64 y: f64 } >"
-    );
+    assert_eq!(s.show_typed(), "<1> { x' 1.0 y' 2.0 } < point >");
     // Known by its content, so a bracket of the same fields is the type.
     s.eval("< { y: f64 x: f64 } > !").unwrap();
-    assert_eq!(
-        s.show_typed(),
-        "<1> { x' 1.0 y' 2.0 } < { x: f64 y: f64 } >"
-    );
+    assert_eq!(s.show_typed(), "<1> { x' 1.0 y' 2.0 } < point >");
 }
 
 #[test]

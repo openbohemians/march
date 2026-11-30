@@ -623,9 +623,10 @@ impl Types {
             }
         }
     }
-    /// Names a class, or a union of values, for messages.
+    /// Names a class, a union of values or a record, for messages: a record
+    /// by the first name `;` gives it, `parse`, rather than its fields.
     pub fn name_class(&mut self, t: Type, name: &str) {
-        if self.is_class(t) || matches!(self.term(t), Term::Among(_)) {
+        if self.is_class(t) || matches!(self.term(t), Term::Among(_) | Term::Record(_)) {
             self.classes.entry(t).or_insert_with(|| name.to_string());
         }
     }

@@ -16,6 +16,13 @@ dressing on top of it. March is to build itself in time: do in March
 what can be, and keep the Rust a stone's throw from it (Thomas,
 2026-10-21).
 
+- **Views** (doc/design/VIEWS.md). Decided 2026-11-30: code kept as Low
+  Stack, the surface views of it, typing one way in. Built: the stack
+  view, `march8 view`, each clause's steps beside the stack's types; the
+  table view, `march8 table`, each family a table of its clauses. To
+  come: the steps inside a bracket, `[ … ] .`; a clause with no signature
+  viewed for given inputs; then the store, words by the hash of their Low
+  Stack, names labels; then forms.
 - **The rest of bare bodies** (SYMBOLIC-FORTH.md 6.32). Built
   2026-10-24: `name: … ;` lowered as `name [ … ] ;`, a bracket in a body
   a value, a signature a check applied, `sq: < i64 >. dup * < i64 >. ;`,

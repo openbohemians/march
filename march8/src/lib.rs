@@ -125,6 +125,27 @@ impl Session {
         Ok(())
     }
 
+    /// Compiles source, without running it, and shows each clause it
+    /// defines with the types on the stack after each step of its body,
+    /// found as the clause is checked (doc/design/VIEWS.md 4). Of a source
+    /// that fails, what it shows stops where it failed.
+    pub fn view(&mut self, src: &str) -> (String, error::Result<()>) {
+        self.stage.views = Some(Vec::new());
+        let r = self.compile(src).map(|_| ());
+        let views = self.stage.views.take().unwrap_or_default();
+        (show::views(&views, src, &self.stage.types), r)
+    }
+
+    /// Compiles source, without running it, and shows each word it defines
+    /// as a table of its clauses, when each applies and what it does
+    /// (doc/design/VIEWS.md 5).
+    pub fn table(&mut self, src: &str) -> (String, error::Result<()>) {
+        self.stage.views = Some(Vec::new());
+        let r = self.compile(src).map(|_| ());
+        let views = self.stage.views.take().unwrap_or_default();
+        (show::tables(&views, src, &self.stage.types), r)
+    }
+
     /// The values on the stack, written by their types: `<2> 42 "abab"`.
     pub fn show(&self) -> String {
         let mut out = format!("<{}>", self.types.len());

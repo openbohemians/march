@@ -1,4 +1,4 @@
-//! The command line: the REPL, `fmt`, and the stack shown with its types.
+//! The command line: the REPL, `fmt`, `view`, `table`, and the stack shown with its types.
 use march8::{Kind, Session};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -79,6 +79,109 @@ fn a_formatted_file_reads_as_its_source() {
     let formatted = symbols.format(&source);
     assert!(formatted.contains("dup₂ +⁴"));
     assert_eq!(toks(&formatted), toks(&source));
+}
+
+#[test]
+fn view_shows_the_stack_after_each_step() {
+    // Each clause defined, its steps beside the types on the stack after
+    // them, as a signature writes them (doc/design/VIEWS.md 4); a string or
+    // a bracket one step, and a clause with no signature checked where it
+    // is applied.
+    let src = "hyp: < f64 f64 >. dup * swap dup * + sqrt ;\n\
+               greet: < string >. \"hi, \" swap concat ;\n\
+               twice: < i64 >. [ n | n n + ] . ;\n\
+               cube: dup dup * * ;\n";
+    assert_eq!(
+        march8(&["view"], src),
+        "hyp: < f64 f64 >.  < f64 f64 >\n\
+         \x20 dup              < f64 f64 f64 >\n\
+         \x20 *                < f64 f64 >\n\
+         \x20 swap             < f64 f64 >\n\
+         \x20 dup              < f64 f64 f64 >\n\
+         \x20 *                < f64 f64 >\n\
+         \x20 +                < f64 >\n\
+         \x20 sqrt             < f64 >\n\
+         ;\n\
+         greet: < string >.  < string >\n\
+         \x20 \"hi, \"            < string string >\n\
+         \x20 swap              < string string >\n\
+         \x20 concat            < string >\n\
+         ;\n\
+         twice: < i64 >.  < i64 >\n\
+         \x20 [ n | n n + ]  < i64 quote >\n\
+         \x20 .              < i64 >\n\
+         ;\n\
+         cube: dup dup * * ;  -- checked where applied\n"
+    );
+    // A clause that fails shows the stack up to the step that fails.
+    assert_eq!(
+        march8(&["view"], "bad: < i64 string >. swap dup * + ;\n"),
+        "bad: < i64 string >.  < i64 string >\n\
+         \x20 swap                < string i64 >\n\
+         \x20 dup                 < string i64 i64 >\n\
+         \x20 *                   < string i64 >\n\
+         \x20 +                   -- fails here\n\
+         ;\n"
+    );
+}
+
+#[test]
+fn table_shows_each_word_as_its_clauses() {
+    // A row a clause, in the order chosen: by inputs, then by guards as
+    // defined, the one without last; what the rows share written once
+    // above, a literal taking the others' type (doc/design/VIEWS.md 5).
+    let src = "sign: < i64 [ num | num 0 gt ] ? >. drop 1 ;\n\
+               sign: < i64 >. drop 0 ;\n\
+               sign: < i64 [ num | num 0 lt ] ? >. drop -1 ;\n\
+               shown: < i64 >. show ;\n\
+               shown: < nil >. drop \"\" ;\n\
+               ratio: < i64 i64 [ num den | den 0 eq ] ? >. ( \"no zero\" mismatch' ) fail ;\n\
+               ratio: < i64 i64 >. [ num den | num den div ] . ;\n\
+               ratio: < f64 f64 >. f64/ ;\n\
+               sq: < i64 >. dup * ;\n";
+    assert_eq!(
+        march8(&["table"], src),
+        "sign: < i64 >. … < int# >.\n\
+         \x20 [ num | … ]\n\
+         \x20 when       then\n\
+         \x20 num 0 gt   drop 1\n\
+         \x20 num 0 lt   drop -1\n\
+         \x20 otherwise  drop 0\n\
+         shown: … < string >.\n\
+         \x20 inputs   then\n\
+         \x20 < i64 >  show\n\
+         \x20 < nil >  drop \"\"\n\
+         ratio:\n\
+         \x20 [ num den | … ]\n\
+         \x20 inputs       when       then             leaves\n\
+         \x20 < i64 i64 >  den 0 eq   fails \"no zero\"\n\
+         \x20 < i64 i64 >  otherwise  num den div      < i64 >\n\
+         \x20 < f64 f64 >             f64/             < f64 >\n\
+         sq: < i64 >. … < i64 >.\n\
+         \x20 dup *\n"
+    );
+}
+
+#[test]
+fn view_shows_a_recursive_word_once() {
+    // A recursive word is viewed once, not once a level.
+    assert_eq!(
+        march8(
+            &["view"],
+            "fact: < i64 [ num | num 1 le ] ? >. drop 1 ;\nfact: < i64 >. dup 1 -+ fact * ;\n"
+        ),
+        "fact: < i64 [ num | num 1 le ] ? >.  < i64 >\n\
+         \x20 drop  < >\n\
+         \x20 1     < int# >\n\
+         ;\n\
+         fact: < i64 >.  < i64 >\n\
+         \x20 dup           < i64 i64 >\n\
+         \x20 1             < i64 i64 int# >\n\
+         \x20 -+            < i64 i64 >\n\
+         \x20 fact          < i64 i64 >\n\
+         \x20 *             < i64 >\n\
+         ;\n"
+    );
 }
 
 #[test]

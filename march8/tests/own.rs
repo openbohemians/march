@@ -38,11 +38,10 @@ fn named_where_it_is_defined() {
         typed(&format!("{TEMPS} temp: celsius ; 2.0 temp !")),
         "<1> 2.0 < celsius >"
     );
-    // A namespace's is its path.
-    assert_eq!(
-        typed("math.cc: f64 own ; math.pt: { ab: < cc > ; } ; { ab: 1.0 } math.pt !"),
-        "<1> { ab' 1.0 } < { ab: math.cc } >"
-    );
+    // A namespace's is its path, and so is a record's it names.
+    let pt = "math.cc: f64 own ; math.pt: { ab: < cc > ; } ; { ab: 1.0 } math.pt !";
+    assert_eq!(typed(pt), "<1> { ab' 1.0 } < math.pt >");
+    assert_eq!(typed(&format!("{pt} ab' at")), "<1> 1.0 < math.cc >");
 }
 
 #[test]

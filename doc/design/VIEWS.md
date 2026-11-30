@@ -1,0 +1,165 @@
+# Views
+
+Status: decided 2026-11-30 (Thomas: "That sounds spot on."). The views
+of sections 4 and 5 built the same day.
+
+## 1. Why
+
+Thomas, 2026-11-30: "we are putting a lot of advanced ideas into this
+language, very cool stuff, but the one thing we don't seem to be advancing
+very much is how code it written. And how many weeks (and in my life,
+decades of thinking about it off and on) have we now spent fussing with
+what is primarily a question of *syntax*?"
+
+Most of those weeks went to one cause. A line of text must say both what
+the code is and how it looks, so it carries marks for facts the compiler
+already knows:
+
+| Mark | The fact it carries |
+|---|---|
+| `'` | a name as data, not applied |
+| `.` | applied here |
+| `< … >.` | a check, not code |
+| `_`, letters, `[ a b \| … ]` | which place on the stack |
+
+The last question before this one was such a mark: whether `i64 ! :`
+(TYPES.md 3.18) is applied as `"7" i64 !` or `"7" i64' !`. In code kept
+as data, applied or not is a fact about a node, and how it is shown is
+the view's choice, which can change without changing the code.
+
+The idea is not new to March. Text as one serialization of a
+content-addressed store runs through March 1 to 6 (march5's SQLite store,
+march6's images) and was dropped each time; march8 began from text.
+
+## 2. The decision
+
+- **Low Stack is the code.** It is already the canonical form: march8
+  and `compiler/lower.march` lower to it alike, byte for byte. A word is
+  kept by the hash of its Low Stack, and a name is a label on that hash,
+  as Unison does, so renaming changes no code. merkle-champ is the store.
+- **The surface is views of it,** more than one: a stack view, a names
+  view, a view in mathematics' notation. A question of syntax becomes
+  how a view shows a thing, and a wrong answer costs nothing.
+- **Typing stays one way in.** Editing structure directly has a long
+  record of feeling worse than typing (MPS, Lamdu, Hazel, blocks); Unison
+  keeps structure and is typed into a scratch file. So text goes in, the
+  store is the truth, views come out.
+- **Forms** come last: a word edited as one form, its name, signature,
+  clauses, examples and properties, as Smalltalk's browser shows one
+  method at a time.
+
+## 3. Concepts and context
+
+Thomas's other idea, specifications as the program with machines writing
+the code ("Programming through concepts and context", 2026-10-30), asks
+who writes the code. If a model writes most of it, the surface matters
+less for writing and more for reading and checking, which is views again.
+March has much of that design already: a family's clauses are behaviors
+under circumstances, a signature and a guard; properties are named
+conditions (TYPES.md 3.17); and its "set effect", which clauses may apply
+here and which is chosen, march8 can compute for a word. That design has
+no executable foundation yet. The two may meet later; this decision does
+not wait on it.
+
+## 4. The stack view
+
+The first view is one text cannot give: each clause with the types on the
+stack after every step of its body. It goes at what the weeks of syntax
+were most about, names against the stack (SYMBOLIC-FORTH.md 6.31,
+COMBINATORS.md), since what makes stack code hard to follow is that the
+stack is not seen.
+
+Built 2026-11-30: `march8 view` reads source from stdin, `:view SRC` in
+the REPL.
+
+```
+hyp: < f64 f64 >.  < f64 f64 >
+  dup              < f64 f64 f64 >
+  *                < f64 f64 >
+  swap             < f64 f64 >
+  dup              < f64 f64 f64 >
+  *                < f64 f64 >
+  +                < f64 >
+  sqrt             < f64 >
+;
+```
+
+- The stack is written as a check writes it, `< … >`, so a line reads
+  back as March.
+- It is what `;` finds as it checks a typed clause: the stage notes the
+  stack after each token of the body, the body's own and not those of the
+  words it applies. Nothing runs.
+- A step is a word as written: `dup`, lowered `dup .`, is one, and so is a
+  string or a bracket, `"ab"` lowered `[ … ] str# !`.
+- A clause whose check fails shows the stack up to the step that fails,
+  `+   -- fails here`, then the error.
+- A clause with no signature, or with values for inputs, is checked where
+  it is applied, not where it is defined, and the view says so.
+
+- A recursive word is viewed once: the runs of its body that compiling
+  its own application makes are not.
+- A check that stops at a value known only as the program runs, the rest
+  checked where the clause is applied, says so at that step.
+
+Run over `compiler/lower.march` it shows the steps of 259 of the 261
+clauses defined there, 12 of them stopping partway, and things the text
+hides: `whole` gets `< i64 nil or >` from `i64 !`, a union written
+nowhere in it. Its signatures are long, Thomas saw (2026-11-30: "some of
+those signature are pretty long"), and the view says why: none is over 60
+characters without its guards, and 68 are with them, 95 of the 123
+guards naming every input to test one or two. A family of nine clauses,
+`use-step`, writes `< naming tok string i64 string [ acc item stem len
+tail | … ] ? >.` nine times. A named record was written field by field,
+in the view and in messages, a `parse` some 200 characters; it is
+written by the first name `;` gives it now.
+
+## 5. The table view
+
+A family is a decision table, so the second view shows it as one (Thomas:
+"yes, build the table view", 2026-11-30): each word, its clauses rows of
+when each applies and what it does. It is the "set effect" of section 3:
+what a word does in each circumstance, side by side.
+
+Built 2026-11-30: `march8 table` from stdin, `:table SRC` in the REPL.
+
+```
+use-step: < naming tok string i64 string >. … < naming >.
+  [ acc item stem len tail | … ]
+  when                                       then
+  len 0 eq                                   drop drop drop add
+  acc stem known                             acc cur' acc.cur stem item.spelling item.line taken put
+  acc.cur.names length 0 gt stem "_" eq and  fails "the bracket names its inputs, so it has no `_`"
+  len 3 eq                                   acc cur' acc.cur item.spelling item.line letter' stem 1 …
+  …
+  otherwise                                  drop drop drop add
+```
+
+- **Rows in the order chosen** (MACHINE.md, "Guards: the choice at run
+  time"): by inputs, then those with guards as defined, then the one
+  without, `otherwise`, wherever it was defined.
+- **What the rows share is written once, above:** the inputs, as a check
+  writes them; what the clauses leave, after `…`, a literal taking the
+  others' type as a family's results do; and the names a guard or a
+  body's bracket gives all the inputs, `[ acc item stem len tail | … ]`.
+  What they do not share is a column, `inputs` or `leaves`.
+- **A cell drops what is said above:** a guard its names, a body the
+  bracket naming its inputs as above, and a last check of what it leaves.
+- **A clause that fails, by `fail`,** shows its message, `fails "…"`.
+- **A body over 56 characters is cut,** `…`; the stack view shows it
+  whole.
+
+It is read from where each clause is written, with what the stack view
+found: nothing new is kept for it.
+
+## 6. Next
+
+1. The steps inside a bracket applied where it is written, `[ … ] .`,
+   which most of `lower.march`'s bodies are.
+2. A clause with no signature viewed for inputs given, as it would be
+   checked where applied.
+3. The store: words by the hash of their Low Stack, names as labels.
+4. Forms.
+
+The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not
+committed, waits on this: it becomes a question of how a view shows a
+clause that matches a value.

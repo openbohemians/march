@@ -124,8 +124,19 @@ fn steps_json(c: &Steps) -> String {
             )))
         ),
     };
+    let sig = c.sig.as_ref().map_or("null".into(), |g| {
+        format!(
+            "{{\"inputs\":{},\"guards\":[{}]}}",
+            quote(&g.inputs),
+            list(g.guards.iter().map(|w| quote(w)))
+        )
+    });
+    let leaves = c.leaves.as_ref().map_or("null".into(), |ls| {
+        format!("[{}]", list(ls.iter().map(|t| quote(t))))
+    });
     format!(
-        "{{\"name\":{},\"at\":{},\"end\":{},\"text\":{},\"steps\":{steps}}}",
+        "{{\"name\":{},\"at\":{},\"end\":{},\"text\":{},\"steps\":{steps},\
+         \"sig\":{sig},\"leaves\":{leaves}}}",
         quote(&c.name),
         at(c.at),
         at(c.end),

@@ -173,6 +173,19 @@ pub struct Steps {
     /// Each step, the first the clause's head; none if it is checked only
     /// where applied.
     pub steps: Option<Vec<Step>>,
+    /// Its signature as written, if it has one.
+    pub sig: Option<Sig>,
+    /// What it leaves, if that is known where it is defined: the stack
+    /// after its last step, or what its last check says.
+    pub leaves: Option<Vec<String>>,
+}
+
+/// A clause's signature as written, `< string i64 i64 [ text lo hi | lo
+/// hi gt ] ? >.`: its inputs, `string i64 i64`, and its guards, each as
+/// written.
+pub struct Sig {
+    pub inputs: String,
+    pub guards: Vec<String>,
 }
 
 /// A step of a body as written, and the types on the stack after it.
@@ -193,9 +206,11 @@ pub struct Step {
 pub fn steps(views: &[View], src: &str, types: &Types) -> Vec<Steps> {
     let lines: Vec<Vec<char>> = src.split('\n').map(|l| l.chars().collect()).collect();
     let mut out = Vec::new();
+    let named = |ts: &[Type]| ts.iter().map(|&t| types.name(t)).collect::<Vec<_>>();
     for v in views {
         let text = between(&lines, v.at, v.end);
         let (name, at, end) = (v.name.to_string(), v.at, v.end);
+        let sig = signature(&words(&text));
         let Some(steps) = &v.steps else {
             out.push(Steps {
                 name,
@@ -203,6 +218,8 @@ pub fn steps(views: &[View], src: &str, types: &Types) -> Vec<Steps> {
                 end,
                 text,
                 steps: None,
+                sig,
+                leaves: v.outs.as_deref().map(named),
             });
             continue;
         };
@@ -243,15 +260,85 @@ pub fn steps(views: &[View], src: &str, types: &Types) -> Vec<Steps> {
                 },
             })
             .collect();
+        let leaves = match () {
+            _ if v.fails.is_some() => None,
+            _ if v.stops.is_some() => v.outs.as_deref().map(named),
+            _ => shown.last().map(|s| named(&s.1)),
+        };
         out.push(Steps {
             name,
             at,
             end,
             text,
             steps: Some(steps),
+            sig,
+            leaves,
         });
     }
     out
+}
+
+/// A clause's signature, from its words as written.
+fn signature(ws: &[String]) -> Option<Sig> {
+    if ws.get(1)? != "<" {
+        return None;
+    }
+    let j = closing(ws, 1)?;
+    if ws[j] != ">." {
+        return None;
+    }
+    let p = parts(&ws[2..j]);
+    Some(Sig {
+        inputs: p.kinds.join(" "),
+        guards: p.guards,
+    })
+}
+
+/// A signature's words, `string i64 i64 [ text lo hi | lo hi gt ] ?`, read
+/// as its inputs and its guards.
+struct Parts {
+    kinds: Vec<String>,
+    /// Each guard as written, `[ text lo hi | lo hi gt ] ?` or `negative?`.
+    guards: Vec<String>,
+    /// The names a guard gives the inputs, if one does.
+    named: Option<Vec<String>>,
+    /// Each guard's test, without the names, `lo hi gt`.
+    tests: Vec<String>,
+}
+
+fn parts(sig: &[String]) -> Parts {
+    let mut p = Parts {
+        kinds: Vec::new(),
+        guards: Vec::new(),
+        named: None,
+        tests: Vec::new(),
+    };
+    let mut k = 0;
+    while k < sig.len() {
+        if sig[k] == "["
+            && let Some(e) = closing(sig, k)
+            && sig.get(e + 1).is_some_and(|w| w == "?")
+        {
+            let inner = &sig[k + 1..e];
+            match inner.iter().position(|w| w == "|") {
+                Some(bar) => {
+                    p.named = Some(inner[..bar].to_vec());
+                    p.tests.push(inner[bar + 1..].join(" "));
+                }
+                None => p.tests.push(inner.join(" ")),
+            }
+            p.guards.push(sig[k..e + 2].join(" "));
+            k = e + 2;
+        } else if sig[k].len() > 1 && sig[k].ends_with('?') {
+            p.tests.push(sig[k].clone());
+            p.guards.push(sig[k].clone());
+            k += 1;
+        } else {
+            p.kinds.push(sig[k].clone());
+            k += 1;
+        }
+    }
+    p
 }
 
 /// The stack view as text: each step beside the types on the stack after
@@ -681,33 +768,10 @@ fn row(v: &View, lines: &[Vec<char>]) -> Row {
         && let Some(j) = closing(&ws, 1)
         && ws[j] == ">."
     {
-        let sig = &ws[2..j];
-        let (mut kinds, mut tests) = (Vec::new(), Vec::new());
-        let mut k = 0;
-        while k < sig.len() {
-            if sig[k] == "["
-                && let Some(e) = closing(sig, k)
-                && sig.get(e + 1).is_some_and(|w| w == "?")
-            {
-                let inner = &sig[k + 1..e];
-                match inner.iter().position(|w| w == "|") {
-                    Some(bar) => {
-                        r.named = Some(inner[..bar].to_vec());
-                        tests.push(inner[bar + 1..].join(" "));
-                    }
-                    None => tests.push(inner.join(" ")),
-                }
-                k = e + 2;
-            } else if sig[k].len() > 1 && sig[k].ends_with('?') {
-                tests.push(sig[k].clone());
-                k += 1;
-            } else {
-                kinds.push(sig[k].clone());
-                k += 1;
-            }
-        }
-        r.inputs = kinds.join(" ");
-        r.when = tests.join("  ");
+        let p = parts(&ws[2..j]);
+        r.named = p.named;
+        r.inputs = p.kinds.join(" ");
+        r.when = p.tests.join("  ");
         i = j + 1;
     }
     r.body = ws.get(i..).unwrap_or_default().to_vec();

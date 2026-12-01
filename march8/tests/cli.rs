@@ -192,6 +192,12 @@ fn serve_gives_the_views_as_json() {
     assert!(json.contains("\"text\":\"dup\",\"stack\":[\"i64\",\"i64\"],\"mark\":null"));
     assert!(json.contains("\"head\":\"sq: < i64 >. … < i64 >.\""));
     assert!(json.ends_with("\"error\":null}"));
+    // Each clause's signature as its inputs and guards, for the form, and
+    // what it leaves, as its check found it (doc/design/VIEWS.md 7).
+    let json = march8::serve::views("sign: < i64 [ num | num 0 gt ] ? >. drop 1 ;\n");
+    assert!(json.contains(
+        "\"sig\":{\"inputs\":\"i64\",\"guards\":[\"[ num | num 0 gt ] ?\"]},\"leaves\":[\"int#\"]"
+    ));
     let json = march8::serve::views("sq: < i64 >. [ dup ");
     assert!(json.contains("\"error\":{\"message\":\"1:14: `[` is never closed\",\"at\":[1,14]}"));
 }

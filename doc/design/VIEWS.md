@@ -1,7 +1,8 @@
 # Views
 
 Status: decided 2026-11-30 (Thomas: "That sounds spot on."). The views
-of sections 4 and 5, and the page of section 6, built the same day.
+of sections 4 and 5, the page of section 6 and the form of section 7
+built the same day.
 
 ## 1. Why
 
@@ -180,14 +181,54 @@ saves the file.
   binary, and each request compiles what is typed in a fresh session,
   about 10 ms, `compiler/lower.march` about 700 for both views.
 
-## 7. Next
+## 7. The form
+
+Thomas, 2026-11-30: "we are now going to start moving away from syntax
+by separating the field into two, one for the input type signature and
+one for the runtime condition." The middle panel of section 6 stays as
+built; the form is a copy of it, `Views | Form` above the page, to see
+how it works out.
+
+Built 2026-11-30: in the form, each clause's `##` heading becomes
+fields, and then its body too (Thomas: "And now the last field of the
+words body (code)"):
+
+| Field | `part`'s first clause | In the text |
+|---|---|---|
+| inputs | `string i64 i64` | the types its signature names |
+| when | `text lo hi \| lo hi gt` | its guard, without `[ … ] ?` |
+| body | `drop drop drop ""` | its body, lines and comments as written |
+| leaves | `string`, found by its check | nothing: shown, not edited |
+
+- **What a clause leaves is found, not written.** Thomas: "another for
+  the output signature, but I guess that is automatically determined?"
+  It is: the check knows the stack after the last step. One the check
+  cannot follow to its end leaves what is known where it is applied, and
+  says so.
+- **Enter writes the fields into the text,** the signature as
+  `< inputs [ when ] ? >.` and the body before its `;`, one edit there
+  that can be undone there; what was not changed is left as written, its
+  spacing and lines with it. In the body, Shift-Enter is a new line.
+  Escape puts the fields back; one changed and not yet written is marked.
+- **The text stays the truth** until there is a store (section 8): the
+  form is a second way in, writing into the text, and the views follow
+  it as they follow typing.
+- A when of one word ending in `?`, `negative?`, is written as it is;
+  more than one guard is shown and written as written.
+
+Every signature in `compiler/lower.march`, 260, comes back from its
+fields as it is written, and every body, 261, a third of them over more
+than one line, is found ending at the `;` the compiler ends it at.
+
+## 8. Next
 
 1. The steps inside a bracket applied where it is written, `[ … ] .`,
    which most of `lower.march`'s bodies are.
 2. A clause with no signature viewed for inputs given, as it would be
    checked where applied.
 3. The store: words by the hash of their Low Stack, names as labels.
-4. Forms, on the page: a word edited as its table.
+4. More of a word in the form: its body, and the word edited as its
+   table.
 
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not
 committed, waits on this: it becomes a question of how a view shows a

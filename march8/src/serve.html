@@ -43,6 +43,9 @@ header button {
   font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--bg); color: var(--fg); cursor: pointer;
 }
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+header .tabs button { border: 0; border-radius: 0; padding: 2px 12px; }
+header .tabs button.on { background: var(--pick); color: var(--accent); font-weight: 600; }
 main {
   display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr); min-height: 0;
@@ -97,6 +100,26 @@ code, .code { font-family: var(--mono); font-size: 13px; }
   background: hsl(var(--h) var(--cell-s) var(--cell-l)); text-align: center;
 }
 .none { font: 12px var(--mono); color: var(--muted); text-align: center; }
+/* The form: a clause's context as fields. */
+.fields {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px;
+  align-items: center; margin: 2px 0 4px;
+}
+.fields label {
+  font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted);
+}
+.field {
+  font: 600 14px var(--mono); padding: 4px 8px; width: 100%; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); color: var(--fg);
+}
+.field::placeholder { font-weight: 400; color: var(--muted); }
+textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; overflow-x: auto; }
+.fields label.top { align-self: start; padding-top: 6px; }
+.field:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.field.changed { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
+.leaves { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 28px; }
+.leaves .by { font-size: 12px; color: var(--muted); margin-left: 6px; }
+.leaves .fails { color: var(--bad); font-size: 13px; }
 .note { font-size: 12px; white-space: nowrap; }
 .note.fails { color: var(--bad); }
 .note.stops { color: var(--warn); }
@@ -129,6 +152,7 @@ code, .code { font-family: var(--mono); font-size: 13px; }
 <header>
   <span class="name">march8</span>
   <span class="path" id="path"></span>
+  <span class="tabs" id="tabs"><button data-panel="views">Views</button><button data-panel="form">Form</button></span>
   <span class="state" id="state"></span>
   <button id="save" title="Ctrl-S">Save</button>
 </header>
@@ -148,6 +172,12 @@ const viewsEl = document.getElementById("views");
 const wordsEl = document.getElementById("words");
 const stateEl = document.getElementById("state");
 let data = null, saved = "", seq = 0, timer = null, checking = false, lines = 0, listed = null, shown = null;
+// Which middle panel: the views as built first, or the form, a copy of
+// them to try editing a clause's context in (doc/design/VIEWS.md 7).
+const store = (() => { try { return window.localStorage || null; } catch { return null; } })();
+let panel = (store && store.getItem("march8.panel")) || "views";
+// While the form writes into the text, the panel is not made again.
+let quiet = false;
 
 // Text, safe in HTML.
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -209,10 +239,13 @@ async function check() {
   try {
     const j = await (await fetch("/views", { method: "POST", body: ed.value })).json();
     if (n !== seq) return;
-    // While a bracket or a string is still open, nothing compiles: the last
-    // views stay, dimmed.
-    const open = j.error && !j.steps.length && data && data.steps.length;
-    data = open ? { ...data, error: j.error, stale: true } : j;
+    // While a bracket or a string is still open, or a signature is half
+    // written, compiling stops short of the word the cursor is in: the last
+    // views of it stay, dimmed.
+    const was = data && data.steps.length ? clauseAt(cursor()) : null;
+    const count = d => d.steps.filter(k => k.name === was.name).length;
+    const lost = j.error && was && count(j) < count(data);
+    data = lost ? { ...data, error: j.error, stale: true } : j;
   } catch (e) {
     if (n !== seq) return;
     data = { steps: [], tables: [], error: { message: "march8 serve is not answering: " + e, at: null } };
@@ -331,7 +364,12 @@ function context(c) {
 
 function render() {
   state();
-  if (!data) return;
+  if (!data || quiet) return;
+  // A field being typed in keeps its text and its place.
+  const a = document.activeElement;
+  const keep = a && a.classList && a.classList.contains("field")
+    ? { clause: a.closest(".clause").dataset.clause, field: a.dataset.field, value: a.value, s: a.selectionStart, e: a.selectionEnd }
+    : null;
   let h = "";
   const c = data.steps.length ? clauseAt(cursor()) : null;
   if (c) h += `<h1>${esc(c.name)}</h1>`;
@@ -340,17 +378,18 @@ function render() {
   h += `<div class="${data.stale ? "stale" : ""}">`;
   if (!c) h += `<p class="quiet">No clauses yet. A clause with a signature, <code>sq: &lt; i64 &gt;. dup * ;</code>, shows its stack here.</p>`;
   const t = c && data.tables.find(t => t.name === c.name);
-  // Each of the word's clauses, as defined, under its context: `#` the
-  // word, `##` each context.
-  for (const k of c ? data.steps.filter(k => k.name === c.name) : []) {
-    const ctx = context(k);
-    h += `<section class="clause ${k === c ? "here" : ""}">`;
-    h += ctx ? `<h2 data-at="${k.at}">${esc(ctx)}</h2>` : `<h2 class="quiet" data-at="${k.at}">checked where applied</h2>`;
-    h += `<h3>Stack</h3>` + diagram(k);
-    if (t) h += `<h3>Table</h3>` + family(t, k);
-    h += `</section>`;
-  }
+  const clauses = c ? data.steps.filter(k => k.name === c.name) : [];
+  h += panel === "form" ? formClauses(clauses, c, t) : viewClauses(clauses, c, t);
   viewsEl.innerHTML = h + `</div>`;
+  if (keep) {
+    const f = viewsEl.querySelector(`.clause[data-clause="${keep.clause}"] .field[data-field="${keep.field}"]`);
+    if (f) {
+      f.value = keep.value;
+      f.classList.toggle("changed", f.value.trim() !== f.dataset.was);
+      f.focus();
+      f.setSelectionRange(keep.s, keep.e);
+    }
+  }
   words(t);
   // When the cursor moves to another clause, its section into view.
   const key = c ? `${c.name} ${c.at}` : "";
@@ -365,6 +404,173 @@ function render() {
   }
 }
 
+// The views: each of the word's clauses, as defined, under its context,
+// `#` the word, `##` each context.
+function viewClauses(clauses, c, t) {
+  let h = "";
+  for (const k of clauses) {
+    const ctx = context(k);
+    h += `<section class="clause ${k === c ? "here" : ""}" data-clause="${k.at}">`;
+    h += ctx ? `<h2 data-at="${k.at}">${esc(ctx)}</h2>` : `<h2 class="quiet" data-at="${k.at}">checked where applied</h2>`;
+    h += `<h3>Stack</h3>` + diagram(k);
+    if (t) h += `<h3>Table</h3>` + family(t, k);
+    h += `</section>`;
+  }
+  return h;
+}
+
+// The form: a copy of the views, each clause as fields, what it takes,
+// when it applies and its body, to edit, and what it leaves, found by its
+// check. Enter writes them into the text; Escape puts them back.
+function formClauses(clauses, c, t) {
+  let h = "";
+  for (const k of clauses) {
+    const g = k.sig;
+    const guards = g ? g.guards : [];
+    const inputs = g ? g.inputs : "", when = whenText(guards);
+    h += `<section class="clause ${k === c ? "here" : ""}" data-clause="${k.at}" data-raw="${guards.length > 1 ? 1 : 0}">`;
+    h += `<div class="fields">`;
+    h += `<label>inputs</label><input class="field" data-field="inputs" value="${esc(inputs)}" data-was="${esc(inputs)}" placeholder="none written: checked where applied" spellcheck="false" autocomplete="off">`;
+    h += `<label>when</label><input class="field" data-field="when" value="${esc(when)}" data-was="${esc(when)}" placeholder="always" spellcheck="false" autocomplete="off">`;
+    const b = bodyOf(k.at), body = b ? b.text.trim() : "";
+    h += `<label class="top">body</label><textarea class="field" data-field="body" rows="${body.split("\n").length}" data-was="${esc(body)}" wrap="off" spellcheck="false" autocomplete="off" title="Enter writes it; Shift-Enter for a new line"${b ? "" : " disabled placeholder=\"its end could not be found in the text\""}>${esc(body)}</textarea>`;
+    h += `<label>leaves</label><div class="leaves">${leaves(k)}</div>`;
+    h += `</div>`;
+    h += `<h3>Stack</h3>` + diagram(k);
+    if (t) h += `<h3>Table</h3>` + family(t, k);
+    h += `</section>`;
+  }
+  return h;
+}
+
+// A clause's guards as its when field shows them: one bracket by what is
+// inside it, `text lo hi | lo hi gt`, one word as it is, `negative?`, more
+// than one as written.
+function whenText(guards) {
+  if (guards.length !== 1) return guards.join(" ");
+  const m = /^\[ (.*) \] \?$/.exec(guards[0]);
+  return m ? m[1] : guards[0];
+}
+
+// And back: what the when field says as a guard written in a signature.
+function guardText(when, raw) {
+  if (!when) return "";
+  if (raw || /(^|\s)\?(\s|$)/.test(when) || /^\S+\?$/.test(when)) return when;
+  return `[ ${when} ] ?`;
+}
+
+// What a clause leaves, as its check found it.
+function leaves(k) {
+  const fails = k.steps && k.steps.some(s => s.mark === "fails");
+  if (fails) return `<span class="fails">its check fails</span>`;
+  if (!k.leaves) return `<span class="by">known where it is applied</span>`;
+  const cells = k.leaves.length
+    ? k.leaves.map(n => `<div class="cell" style="--h:${hue(n)}">${esc(n)}</div>`).join("")
+    : `<div class="none">&lt; &gt;</div>`;
+  return cells + `<span class="by">found by its check</span>`;
+}
+
+// The words of the text from an offset, each with where it starts and
+// ends, a string one word, comments skipped.
+function* wordsFrom(k) {
+  const t = ed.value, sp = ch => /\s/.test(ch);
+  while (k < t.length) {
+    if (sp(t[k])) { k++; continue; }
+    let e = k;
+    if (t[k] === '"') {
+      e++;
+      while (e < t.length && t[e] !== '"') e += t[e] === "\\" ? 2 : 1;
+      e = Math.min(e + 1, t.length);
+    } else {
+      while (e < t.length && !sp(t[e])) e++;
+    }
+    const w = t.slice(k, e);
+    if (w.startsWith("--")) { while (k < t.length && t[k] !== "\n") k++; continue; }
+    yield [k, e, w];
+    k = e;
+  }
+}
+const opens = w => ["[", "(", "{", "<"].includes(w);
+const closes = w => "])}>".includes(w[0]);
+
+// Where a clause's signature is written now, from its `<` to the end of its
+// `>.`, or where one would go, after its name; null if it cannot be found.
+function sigSpan(at) {
+  const it = wordsFrom(offset(at));
+  const name = it.next().value;
+  if (!name) return null;
+  let depth = 0, from = -1;
+  for (const [k, e, w] of it) {
+    if (from < 0) {
+      if (w !== "<") return { from: name[1], to: name[1], none: true };
+      from = k;
+    }
+    if (opens(w)) depth++;
+    else if (closes(w) && --depth === 0) return w === ">." ? { from, to: e } : null;
+  }
+  return null;
+}
+
+// Where the `;` that ends a clause is, from after its signature; -1 if
+// there is none.
+function clauseEnd(from) {
+  let depth = 0;
+  for (const [k, , w] of wordsFrom(from)) {
+    if (w === ";" && depth === 0) return k;
+    if (opens(w)) depth++;
+    else if (closes(w)) depth--;
+  }
+  return -1;
+}
+
+// A clause's body as it is written now, from its signature to its `;`,
+// with its lines and comments; null if it cannot be found.
+function bodyOf(at) {
+  const span = sigSpan(at);
+  const semi = span ? clauseEnd(span.to) : -1;
+  return semi < 0 ? null : { span, semi, text: ed.value.slice(span.to, semi) };
+}
+
+// The fields of a clause written into the text, its signature and its
+// body, as one edit there, so it can be undone there. What was not changed
+// is left as written, its spacing and lines with it.
+function commit(f) {
+  const sec = f.closest(".clause");
+  const field = n => sec.querySelector(`.field[data-field="${n}"]`);
+  const inputs = field("inputs").value.trim().split(/\s+/).filter(Boolean).join(" ");
+  const when = field("when").value.trim();
+  const body = field("body").value.trim();
+  const sigChanged = inputs !== field("inputs").dataset.was || when !== field("when").dataset.was;
+  const bodyChanged = body !== field("body").dataset.was;
+  if (!sigChanged && !bodyChanged) return;
+  const at = sec.dataset.clause.split(",").map(Number);
+  const b = bodyOf(at);
+  if (!b) {
+    alert("This clause could not be found in the text.");
+    return;
+  }
+  const { span, semi, text } = b;
+  const parts = [inputs, guardText(when, sec.dataset.raw === "1")].filter(Boolean);
+  const sig = parts.length ? `< ${parts.join(" ")} >.` : "< >.";
+  const sigText = !sigChanged ? ed.value.slice(span.from, span.to) : span.none ? ` ${sig}` : sig;
+  const lead = text.match(/^\s*/)[0], trail = text.match(/\s*$/)[0];
+  const now = bodyChanged ? body : text.trim();
+  const middle = !now ? " " : text.trim() ? lead + now + trail : ` ${now} `;
+  quiet = true;
+  ed.focus();
+  ed.setSelectionRange(span.from, semi);
+  if (!document.execCommand("insertText", false, sigText + middle)) {
+    ed.setRangeText(sigText + middle, span.from, semi, "end");
+  }
+  const o = offset(at);
+  ed.setSelectionRange(o, o);
+  quiet = false;
+  f.focus();
+  numbers();
+  clearTimeout(timer);
+  check();
+}
+
 // A step, a row, a word or an error: the cursor to where it is written.
 function follow(ev) {
   const el = ev.target.closest("[data-at]");
@@ -373,6 +579,39 @@ function follow(ev) {
   jump(el.dataset.at.split(",").map(Number));
 }
 viewsEl.addEventListener("click", follow);
+viewsEl.addEventListener("keydown", ev => {
+  const f = ev.target;
+  if (!f.classList || !f.classList.contains("field")) return;
+  if (ev.key === "Enter" && !ev.shiftKey) {
+    ev.preventDefault();
+    commit(f);
+  } else if (ev.key === "Escape") {
+    for (const g of f.closest(".clause").querySelectorAll(".field")) {
+      g.value = g.dataset.was;
+      g.classList.remove("changed");
+      if (g.tagName === "TEXTAREA") g.rows = g.value.split("\n").length;
+    }
+  }
+});
+viewsEl.addEventListener("input", ev => {
+  const f = ev.target;
+  if (!f.classList || !f.classList.contains("field")) return;
+  f.classList.toggle("changed", f.value.trim() !== f.dataset.was);
+  if (f.tagName === "TEXTAREA") f.rows = f.value.split("\n").length;
+});
+const tabs = document.getElementById("tabs");
+function showPanel(p) {
+  panel = p;
+  if (store) store.setItem("march8.panel", p);
+  for (const b of tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.panel === p);
+  shown = null;
+  render();
+}
+tabs.addEventListener("click", ev => {
+  const b = ev.target.closest("button");
+  if (b) showPanel(b.dataset.panel);
+});
+showPanel(panel);
 wordsEl.addEventListener("click", follow);
 ed.addEventListener("input", () => {
   numbers();

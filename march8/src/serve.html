@@ -28,7 +28,7 @@
 html, body { height: 100%; margin: 0; }
 body {
   background: var(--bg); color: var(--fg); font: 14px/1.45 var(--ui);
-  display: grid; grid-template-rows: auto 1fr;
+  display: grid; grid-template-rows: auto minmax(0, 1fr);
 }
 header {
   display: flex; gap: 16px; align-items: baseline; padding: 8px 16px;
@@ -43,8 +43,12 @@ header button {
   font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--bg); color: var(--fg); cursor: pointer;
 }
-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
-.editor { display: flex; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+main {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr); min-height: 0;
+}
+/* Words, views, then the code on the right. */
+.editor { display: flex; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); order: 3; }
 .gutter, textarea { font: 13px/20px var(--mono); padding: 12px 0; margin: 0; }
 .gutter {
   min-width: 3.5em; padding-right: 10px; text-align: right; color: var(--muted);
@@ -54,12 +58,21 @@ textarea {
   flex: 1; border: 0; outline: 0; resize: none; padding-left: 12px; padding-right: 12px;
   background: transparent; color: var(--fg); white-space: pre; overflow: auto; tab-size: 2;
 }
-.views { overflow: auto; padding: 12px 16px 32px; min-height: 0; }
-h2 {
+.views { overflow: auto; padding: 12px 16px 32px; min-height: 0; order: 2; position: relative; }
+h3 {
   font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
   color: var(--muted); margin: 18px 0 8px;
 }
-h2:first-child { margin-top: 0; }
+h3:first-child { margin-top: 0; }
+/* The word as a heading, `#`, and the clause's context under it, `##`. */
+h1 { font: 700 22px/1.2 var(--mono); margin: 0 0 4px; overflow-wrap: anywhere; }
+h2 { font: 700 15px/1.35 var(--mono); margin: 0 0 10px; overflow-wrap: anywhere; cursor: pointer; }
+h2.quiet { font-weight: 500; }
+/* Each clause a section under its context, the one the cursor is in marked. */
+.clause { border-left: 3px solid transparent; padding: 2px 0 2px 12px; margin: 0 0 22px -15px; }
+.clause.here { border-left-color: var(--accent); }
+h1 + .error { margin-top: 10px; }
+h1 + .stale, h1 + div { margin-top: 14px; }
 code, .code { font-family: var(--mono); font-size: 13px; }
 .error {
   border: 1px solid var(--bad); color: var(--bad); border-radius: 8px; padding: 8px 10px;
@@ -95,17 +108,21 @@ code, .code { font-family: var(--mono); font-size: 13px; }
 .family tbody tr { cursor: pointer; }
 .family tbody tr:hover td { color: var(--accent); }
 .family tbody tr.here td { background: var(--pick); }
-.words { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.words {
+  display: flex; flex-direction: column; overflow: auto; min-height: 0;
+  min-width: 9em; max-width: 16em; padding: 12px 8px 32px; border-right: 1px solid var(--line);
+}
+/* Each word its full height: a flex item that hides its overflow would
+   otherwise shrink to fit the column, and the words overlap. */
+.words > * { flex: none; }
+.words h3 { margin: 0 8px 6px; }
+.words .quiet { margin: 0 8px; }
 .words a {
-  font: 12.5px var(--mono); padding: 1px 6px; border-radius: 5px; color: var(--fg);
-  text-decoration: none; background: var(--code); cursor: pointer;
+  font: 13px/20px var(--mono); padding: 0 8px; border-radius: 5px; color: var(--fg);
+  text-decoration: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.words a:hover { color: var(--accent); }
 .words a.here { background: var(--pick); color: var(--accent); }
-@media (max-width: 760px) {
-  main { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
-  .editor { border-right: 0; border-bottom: 1px solid var(--line); }
-  header { flex-wrap: wrap; }
-}
 </style>
 </head>
 <body>
@@ -116,6 +133,7 @@ code, .code { font-family: var(--mono); font-size: 13px; }
   <button id="save" title="Ctrl-S">Save</button>
 </header>
 <main>
+  <nav class="words" id="words"><h3>Words</h3></nav>
   <div class="editor">
     <div class="gutter" id="gutter">1</div>
     <textarea id="ed" spellcheck="false" wrap="off" autocomplete="off"></textarea>
@@ -127,8 +145,9 @@ code, .code { font-family: var(--mono); font-size: 13px; }
 const ed = document.getElementById("ed");
 const gutter = document.getElementById("gutter");
 const viewsEl = document.getElementById("views");
+const wordsEl = document.getElementById("words");
 const stateEl = document.getElementById("state");
-let data = null, saved = "", seq = 0, timer = null, checking = false, lines = 0;
+let data = null, saved = "", seq = 0, timer = null, checking = false, lines = 0, listed = null, shown = null;
 
 // Text, safe in HTML.
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -238,7 +257,7 @@ function hue(name) {
 // so a value left in place stays on its row.
 function diagram(c) {
   if (!c.steps) {
-    return `<p><code>${esc(c.text)} ;</code></p><p class="quiet">Checked where it is applied: it has no signature, or takes values for inputs.</p>`;
+    return `<p><code>${esc(c.text)} ;</code></p><p class="quiet">It has no signature, or takes values for inputs, so it is checked where it is applied.</p>`;
   }
   const deep = Math.max(1, ...c.steps.map(s => s.mark ? 0 : s.stack.length));
   let h = `<div class="diagram"><table><tr>`;
@@ -282,31 +301,79 @@ function family(t, c) {
   return h + `</tbody></table></div>`;
 }
 
+// The words defined, in the order defined, the one the cursor is in marked.
+// The list is made again only when the words change, so it keeps its place.
+function words(t) {
+  const key = data.tables.map(w => w.name + " " + w.ats[0]).join("\n");
+  if (key !== listed) {
+    listed = key;
+    wordsEl.innerHTML = `<h3>Words</h3>` + (data.tables.length
+      ? data.tables.map(w => `<a data-at="${w.ats[0]}" data-name="${esc(w.name)}" title="${esc(w.head)}">${esc(w.name)}</a>`).join("")
+      : `<p class="quiet">None yet.</p>`);
+  }
+  for (const a of wordsEl.querySelectorAll("a")) {
+    const here = !!t && a.dataset.name === t.name;
+    if (here !== a.classList.contains("here")) {
+      a.classList.toggle("here", here);
+      if (here) a.scrollIntoView({ block: "nearest" });
+    }
+  }
+}
+
+// A clause's context, its signature as written without the name before it
+// or the `.` that applies it: `< string i64 i64 [ text lo hi | lo hi gt ] ? >`.
+// One checked only where applied has none written.
+function context(c) {
+  if (!c.steps) return null;
+  const head = c.steps[0].text.split(" ").slice(1).join(" ");
+  return head.endsWith(">.") ? head.slice(0, -1) : head;
+}
+
 function render() {
   state();
   if (!data) return;
   let h = "";
+  const c = data.steps.length ? clauseAt(cursor()) : null;
+  if (c) h += `<h1>${esc(c.name)}</h1>`;
   const e = data.error;
   if (e) h += `<div class="error">${esc(e.message)}${e.at ? ` <a href="#" data-at="${e.at}">go</a>` : ""}</div>`;
-  const c = data.steps.length ? clauseAt(cursor()) : null;
-  h += `<div class="${data.stale ? "stale" : ""}"><h2>Stack</h2>`;
-  h += c ? diagram(c) : `<p class="quiet">No clauses yet. A clause with a signature, <code>sq: &lt; i64 &gt;. dup * ;</code>, shows its stack here.</p>`;
+  h += `<div class="${data.stale ? "stale" : ""}">`;
+  if (!c) h += `<p class="quiet">No clauses yet. A clause with a signature, <code>sq: &lt; i64 &gt;. dup * ;</code>, shows its stack here.</p>`;
   const t = c && data.tables.find(t => t.name === c.name);
-  if (t) h += `<h2>Table</h2>` + family(t, c);
-  if (data.tables.length) {
-    h += `<h2>Words</h2><div class="words">`;
-    h += data.tables.map(w => `<a class="${t && w.name === t.name ? "here" : ""}" data-at="${w.ats[0]}">${esc(w.name)}</a>`).join("");
-    h += `</div>`;
+  // Each of the word's clauses, as defined, under its context: `#` the
+  // word, `##` each context.
+  for (const k of c ? data.steps.filter(k => k.name === c.name) : []) {
+    const ctx = context(k);
+    h += `<section class="clause ${k === c ? "here" : ""}">`;
+    h += ctx ? `<h2 data-at="${k.at}">${esc(ctx)}</h2>` : `<h2 class="quiet" data-at="${k.at}">checked where applied</h2>`;
+    h += `<h3>Stack</h3>` + diagram(k);
+    if (t) h += `<h3>Table</h3>` + family(t, k);
+    h += `</section>`;
   }
   viewsEl.innerHTML = h + `</div>`;
+  words(t);
+  // When the cursor moves to another clause, its section into view.
+  const key = c ? `${c.name} ${c.at}` : "";
+  if (key !== shown) {
+    shown = key;
+    const sec = viewsEl.querySelector(".clause.here");
+    if (sec) {
+      const first = sec === viewsEl.querySelector(".clause");
+      const top = first ? 0 : sec.offsetTop - 8, v = viewsEl.scrollTop;
+      if (first || top < v || top > v + viewsEl.clientHeight - 80) viewsEl.scrollTop = top;
+    }
+  }
 }
 
-viewsEl.addEventListener("click", ev => {
+// A step, a row, a word or an error: the cursor to where it is written.
+function follow(ev) {
   const el = ev.target.closest("[data-at]");
   if (!el) return;
   ev.preventDefault();
   jump(el.dataset.at.split(",").map(Number));
-});
+}
+viewsEl.addEventListener("click", follow);
+wordsEl.addEventListener("click", follow);
 ed.addEventListener("input", () => {
   numbers();
   state();

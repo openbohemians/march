@@ -1376,9 +1376,9 @@ printf 'sign: < i64 [ num | num 0 gt ] ? >. drop 1 ;\nsign: < i64 >. drop 0 ;\n'
 
 `march8 serve FILE` serves a page at 127.0.0.1:8484 (`--port N` for
 another) for writing FILE with its views beside it (doc/design/VIEWS.md
-6): the stack of the clause the cursor is in drawn under its steps, its
-word's table and every word defined, following the text as it is typed;
-Ctrl-S saves. Each request compiles the text in a fresh session
+6): the words defined in a column on the left, and the stack of the
+clause the cursor is in drawn under its steps and its word's table,
+following the text as it is typed; Ctrl-S saves. Each request compiles the text in a fresh session
 (`src/serve.rs`, the page `src/serve.html`).
 
 ## Errors

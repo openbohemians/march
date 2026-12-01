@@ -158,9 +158,13 @@ on, typing in and views out (section 2). Thomas: "yes. that's a good
 start" (2026-11-30).
 
 Built 2026-11-30: `march8 serve FILE [--port N]` serves a page at
-127.0.0.1, 8484 if no port is given: the file on the left, with line
-numbers; on the right, for the clause the cursor is in, the stack drawn
-under each step, then its word's table, then every word defined. The
+127.0.0.1, 8484 if no port is given: down the left, the words defined,
+in the order defined, the one the cursor is in marked; in the middle,
+the word the cursor is in, its name a heading, `#`, and each of its
+clauses under its context as a heading below, `##`, as contexts are
+written (march7's SURFACE.md, `## < i64 >`), the guard with it: under
+each, the clause's stack drawn under each step and the word's table,
+the clause's row marked; on the right, the file, with line numbers. The
 views follow the text a quarter of a second after typing stops; Ctrl-S
 saves the file.
 

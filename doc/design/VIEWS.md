@@ -263,11 +263,13 @@ Built 2026-11-30:
   then each namespace, which folds, its words and its own namespaces set
   in under it, each word by its last name, `sq`; and at the foot the
   core, folded, with its count, 133 words, its own and then its
-  namespaces, `case`, `io`. In the form, `+` beside a namespace adds a
+  namespaces, `io`, `case`, which are the core's (SYMBOLIC-FORTH.md 16,
+  2026-12-01). In the form, `+` beside a namespace adds a
   word to it.
 - **A word's path is above its name,** each namespace on the way a link
-  to its page: `look.march › math ›` over `cube`. The file's name is the
-  root.
+  to its page: `main › math ›` over `cube`. The root is main, the
+  program's own namespace (SYMBOLIC-FORTH.md 16), and its page names the
+  file.
 - **A namespace has a page:** what it imports, in order, the core last,
   as every namespace imports it; what it exports, or that it exports all
   its words; a table of its words, how many contexts each has and what

@@ -823,6 +823,30 @@ Settled (Thomas, 2026-10-14), not built:
     expanded code by its shortest names, which nothing shows yet, `lower`
     and `fmt` writing source as it was typed.
 
+    **The root is main; every word of the core is under `core`**
+    (decided and built in march8, 2026-12-01). The root is the program's own
+    namespace, main, where the REPL is too, importing the core and
+    nothing else; the core stays apart, so its own words mean the core's
+    whatever a program defines, `over` still using `core.dup`. Thomas,
+    having weighed merging the two: "Ok that works, I was flipping it,
+    core and root merge, the repl and "main" need a separate namespace.
+    (And main does as it stands in the particular program global
+    namespace)". Every word is in a namespace (Thomas: "All words are in
+    a namespace, whether core or io or whatever"), so core.march's `io`
+    and `case`, defined at the root until now, beside a program's words,
+    go under the core: `core.io.stdin.read`, `core.case.snake`. A dotted
+    name is then looked up as a bare one is, the namespace's own, its
+    imports', the core's last, so `io.stdin.read` and `case.snake` still
+    work anywhere, and a program's `case.title` is its own; Thomas: "Its
+    relative so its fine." An import's path is found so too, `case.*`
+    being `core.case.*`, and core.march's paths are the core's as its
+    bare names are, so its text is unchanged. Until now a path was only
+    itself, which is why `io` had to sit at the root.
+    Thomas first saw it the other way, "I thought your were saying that
+    core has no namespaces", the fully qualified name the missing part:
+    a path reaches a word without an import, and an import only shortens
+    it.
+
     **To decide: a letter's field** (Thomas, 2026-10-26). In a bracket
     that names `rd`, `rd.line` reads a field, a path's head found as a
     name before a namespace (TYPES.md 2.11): "that is a parameter

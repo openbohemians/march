@@ -434,7 +434,7 @@ function words(t) {
       const open = isOpen("c:");
       h += `<div class="ns core-node"><button class="fold" data-fold="c:">${open ? "▾" : "▸"}</button>`
         + `<a class="space" data-item="cs:" data-space="" data-core="1">core</a><span class="count">${core.tables.length}</span></div>`;
-      if (open) h += items(build(core.tables.map(w => ({ ...w, short: shortName(w), ns: w.ns === "core" ? "" : w.ns })), []), "c", 1);
+      if (open) h += items(build(core.tables.map(w => ({ ...w, short: shortName(w), ns: inCore(w.ns) })), []), "c", 1);
     }
     wordsEl.innerHTML = h;
   }
@@ -491,11 +491,15 @@ function items(n, side, depth) {
   return h;
 }
 
-// Where a word or namespace is: the file, or the core, then each namespace
-// on the way, each a link to its page.
+// A namespace of the core by its path in the core, `io.stdin` of
+// `core.io.stdin`, the core's own words' empty.
+const inCore = ns => (ns === "core" ? "" : ns.startsWith("core.") ? ns.slice(5) : ns);
+
+// Where a word or namespace is: main, the program's own namespace, or the
+// core, then each namespace on the way, each a link to its page.
 function crumbs(ns, isCore) {
-  const parts = isCore && ns === "core" ? [] : ns ? ns.split(".") : [];
-  let h = `<nav class="crumbs"><a data-space=""${isCore ? ` data-core="1"` : ""}>${esc(isCore ? "core" : fileName)}</a>`;
+  const parts = ns ? ns.split(".") : [];
+  let h = `<nav class="crumbs"><a data-space=""${isCore ? ` data-core="1"` : ""}>${isCore ? "core" : "main"}</a>`;
   let path = "";
   for (const part of parts) {
     path = path ? `${path}.${part}` : part;
@@ -510,12 +514,13 @@ function crumbs(ns, isCore) {
 function spacePage(p) {
   const src = p.core ? core : data;
   if (!src) return "";
-  const ns = p.core && p.space === "" ? "core" : p.space;
+  const nsOf = w => (p.core ? inCore(w.ns) : w.ns);
   const parent = p.space.includes(".") ? p.space.slice(0, p.space.lastIndexOf(".")) : "";
-  const label = p.space ? p.space.split(".").pop() : p.core ? "core" : fileName;
+  const label = p.space ? p.space.split(".").pop() : p.core ? "core" : "main";
   let h = p.space ? crumbs(parent, p.core) : "";
   h += `<h1>${esc(label)}</h1>`;
-  if (p.core) h += `<p class="hint">The core, core.march: every namespace imports it, last. Read only.</p>`;
+  if (p.core && !p.space) h += `<p class="hint">The core, core.march: every namespace imports it, last. Read only.</p>`;
+  if (!p.core && !p.space) h += `<p class="hint">The program's own namespace, the words of ${esc(fileName)}.</p>`;
   const x = !p.core && data.spaces.find(x => x.path === p.space);
   const imports = x && x.imports, exports = x && x.exports;
   if (!p.core) {
@@ -536,7 +541,7 @@ function spacePage(p) {
       h += `</div>`;
     }
   }
-  const own = src.tables.filter(w => w.ns === ns);
+  const own = src.tables.filter(w => nsOf(w) === p.space);
   h += `<h3>Words</h3>`;
   if (own.length) {
     h += `<table class="list"><thead><tr><th>word</th><th>contexts</th><th>takes … leaves</th></tr></thead><tbody>`;
@@ -551,7 +556,7 @@ function spacePage(p) {
   if (!p.core && panel === "form") h += `<p><button class="add" data-add="word" data-ns="${esc(p.space)}">+ word</button></p>`;
   // Its namespaces, one level down.
   const below = new Set();
-  const all = src.tables.map(w => (p.core && w.ns === "core" ? "" : w.ns)).concat(p.core ? [] : data.spaces.map(x => x.path));
+  const all = src.tables.map(nsOf).concat(p.core ? [] : data.spaces.map(x => x.path));
   for (const n of all) {
     if (n === p.space || !n) continue;
     const rest = p.space ? (n.startsWith(p.space + ".") ? n.slice(p.space.length + 1) : null) : n;
@@ -577,7 +582,7 @@ function coreWord(name) {
   if (!core) return "";
   const t = core.tables.find(w => w.name === name);
   if (!t) return `<p class="quiet">No word ${esc(name)} in the core.</p>`;
-  let h = crumbs(t.ns, true) + `<h1>${esc(shortName(t))}</h1>`;
+  let h = crumbs(inCore(t.ns), true) + `<h1>${esc(shortName(t))}</h1>`;
   for (const k of core.steps.filter(k => k.name === name)) {
     h += `<section class="clause${panel === "form" ? " form-clause" : ""}">`;
     h += heading(k, false);

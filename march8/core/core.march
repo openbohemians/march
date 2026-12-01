@@ -452,7 +452,9 @@ kind: < k trap >. trap-kind < sym >. ;
 why: < k trap [ trap-why "" eq? ] ? >. trap-kind < string >. ;
 why: < k trap >. trap-why < string >. ;
 
--- Reading, in the core's first namespaces (TYPES.md 3.12): `io.stdin.read`
+-- Reading, in the core's first namespaces (TYPES.md 3.12), each defined
+-- here under the core, `core.io.stdin.read`, and found from anywhere as
+-- any name is, the core last (SYMBOLIC-FORTH.md 16): `io.stdin.read`
 -- is standard input's text, and `"data.csv" io.file.read` a file's, when
 -- the program runs, an effect; and read while compiling, `[ "notes.txt"
 -- io.file.read ] !`, so that what follows can fold on its text, as a macro
@@ -468,9 +470,9 @@ lines: < string >. string-lines < string ary >. ;
 words: < string >. string-words < string ary >. ;
 
 -- `case`: a string in a case style (Thomas, 2026-10-09), each a word of
--- the namespace, so anyone may add one: `"Hello World" case.snake` is
--- "hello_world", and imported, `case.*` or `case.snake` alone, it is
--- `snake`. `lower` and `upper` go element by element over an array of
+-- the namespace, so a program may add its own, `case.title`, found before
+-- the core's: `"Hello World" case.snake` is "hello_world", and imported,
+-- `case.*` or `case.snake` alone, it is `snake`. `lower` and `upper` go element by element over an array of
 -- strings too.
 case.lower: < string >. string-lower < string >. ;
 case.upper: < string >. string-upper < string >. ;

@@ -1706,8 +1706,9 @@ impl Stage {
             if let Some((space, last)) = name.rsplit_once('.')
                 && is_path(name)
             {
-                let prefix = format!("{space}.");
-                let space_is = self.words.keys().any(|k| k.starts_with(&prefix));
+                // The core's namespace, `io` for `core.io`, is found as any.
+                let space_is =
+                    self.spaces.contains(space) || self.spaces.contains(&*core_path(space));
                 if !space_is && let Some(n) = self.word_head(name) {
                     return self.word_path(name, n);
                 }
@@ -1914,12 +1915,12 @@ impl Stage {
         self.find("", name)
     }
 
-    /// The word a name applies, written in a namespace: a path is itself; a
-    /// bare name is the first word the namespace finds of it, which goes on
-    /// to the rest where none of its clauses fits.
+    /// The word a name applies, written in a namespace: the first word the
+    /// namespace finds of it, which goes on to the rest where none of its
+    /// clauses fits; a path is found so too, else is itself.
     fn find(&self, ns: &str, name: &Rc<str>) -> Result<Rc<str>> {
         if is_path(name) {
-            return Ok(name.clone());
+            return Ok(self.first(ns, name).unwrap_or_else(|| name.clone()));
         }
         if let Some(found) = self.first(ns, name) {
             return Ok(found);
@@ -1937,9 +1938,6 @@ impl Stage {
     /// the name itself where it finds none: a word, for what is asked of
     /// one, the first of those found where the lookup goes on.
     fn resolve_quiet(&self, ns: &str, name: &Rc<str>) -> Rc<str> {
-        if is_path(name) {
-            return name.clone();
-        }
         let found = self.found(ns, name);
         found.first().cloned().unwrap_or_else(|| name.clone())
     }
@@ -2076,12 +2074,20 @@ impl Stage {
         if !is_path(path) {
             return path.clone();
         }
-        let last: Rc<str> = split_path(path).1.into();
-        if self.resolve_quiet("", &last) == *path {
-            last
-        } else {
-            path.clone()
+        // Its last part, then the namespaces before it one by one, so
+        // `core.io.stdin.read` is `io.stdin.read`.
+        let (space, last) = split_path(path);
+        let parts: Vec<&str> = space.split('.').collect();
+        for k in (0..=parts.len()).rev() {
+            let name: Rc<str> = match k {
+                k if k == parts.len() => last.into(),
+                k => format!("{}.{last}", parts[k..].join(".")).into(),
+            };
+            if self.resolve_quiet("", &name) == *path {
+                return name;
+            }
         }
+        path.clone()
     }
 
     /// A message with the core's words named as the root finds them, `dup`
@@ -2261,6 +2267,14 @@ impl Stage {
             return Ok(here());
         }
         if is_path(name) {
+            // A path is found as a bare name is, from where it is written:
+            // the namespace's own, its imports', the core's last, so
+            // `io.stdin.read` is `core.io.stdin.read` (Thomas, 2026-12-01:
+            // "Its relative so its fine"); else it is itself.
+            if let Some(found) = self.first(ns, name) {
+                self.reach(ns, &found);
+                return Ok(found);
+            }
             self.reach(ns, name);
             // A path from a word, `cfg.port`, its head found as any name is
             // (TYPES.md 2.11), where no word has the path.
@@ -2291,12 +2305,14 @@ impl Stage {
         if self.core { CORE } else { "" }
     }
 
-    /// The word a definition's name defines: a path is itself, and a bare
-    /// name is the home's.
+    /// The word a definition's name defines, in its home: a program's, the
+    /// root's, as written; the core's, under the core, a path too, so
+    /// core.march's `io.stdin.read` is `core.io.stdin.read`
+    /// (doc/design/SYMBOLIC-FORTH.md 16, 2026-12-01).
     fn defined(&self, name: &Rc<str>) -> Rc<str> {
         match self.home() {
             "" => name.clone(),
-            _ if is_path(name) => name.clone(),
+            home if name.starts_with(&format!("{home}.")) => name.clone(),
             home => format!("{home}.{name}").into(),
         }
     }
@@ -2348,9 +2364,14 @@ impl Stage {
         let mut found = Vec::new();
         for p in paths.iter() {
             let path: Rc<str> = match p.strip_suffix(".*") {
-                Some(space) if self.exported(space, name) => format!("{space}.{name}").into(),
-                Some(_) => continue,
-                None if p.rsplit('.').next() == Some(name) => p.clone(),
+                Some(space) => {
+                    let space = self.space_from(ns, space);
+                    match self.exported(&space, name) {
+                        true => format!("{space}.{name}").into(),
+                        false => continue,
+                    }
+                }
+                None if p.rsplit('.').next() == Some(name) => self.word_from(ns, p),
                 None => continue,
             };
             let known = self.words.contains_key(&path) || self.pending.contains(&path);
@@ -2359,6 +2380,35 @@ impl Stage {
             }
         }
         found
+    }
+
+    /// The namespace an import names, found from where it is written: the
+    /// namespace's own, else as written, else the core's, so `case.*` is
+    /// `core.case.*` (doc/design/SYMBOLIC-FORTH.md 16, 2026-12-01).
+    fn space_from(&self, ns: &str, space: &str) -> Rc<str> {
+        let own = format!("{ns}.{space}");
+        let core = core_path(space);
+        if !ns.is_empty() && self.spaces.contains(own.as_str()) {
+            own.into()
+        } else if !self.spaces.contains(space) && self.spaces.contains(&*core) {
+            core
+        } else {
+            space.into()
+        }
+    }
+
+    /// The word an import names, found as its namespace is.
+    fn word_from(&self, ns: &str, path: &Rc<str>) -> Rc<str> {
+        let known = |p: &str| self.words.contains_key(p) || self.pending.contains(p);
+        let own = format!("{ns}.{path}");
+        let core = core_path(path);
+        if !ns.is_empty() && known(&own) {
+            own.into()
+        } else if !known(path) && known(&core) {
+            core
+        } else {
+            path.clone()
+        }
     }
 
     /// Whether a namespace exports a name: all of them, with no `export#`.

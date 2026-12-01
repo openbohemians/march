@@ -217,7 +217,8 @@ fn serve_gives_the_views_as_json() {
     assert!(json.contains(
         "\"name\":\"core.over\",\"ns\":\"core\",\"head\":\"core.over: < a b >. … < a b a >.\""
     ));
-    assert!(json.contains("\"name\":\"io.file.read\",\"ns\":\"io.file\""));
+    // core.march's namespaces are the core's (SYMBOLIC-FORTH.md 16).
+    assert!(json.contains("\"name\":\"core.io.file.read\",\"ns\":\"core.io.file\""));
 }
 
 #[test]

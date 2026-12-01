@@ -193,11 +193,18 @@ a word gathers from its namespace, `math.+`, where `math` defines one, the
 core's `+` too, and where a
 namespace finds a name in two of its imports and none of its own, the name
 is expanded to its own path, `ns.ff`, which names no word, so the family
-is gathered there. While core.march is read, a bare name
-defined is the core's. Expanded code
-keeps its paths; a message, a name taken out of a quotation, and
-`name#`'s symbol show the shortest name the root finds the word by, `dup`
-for `core.dup`. The core exports all of its words for now; which it keeps
+is gathered there. While core.march is read, a name defined is the
+core's, a path too: its `io` and `case` are `core.io` and `core.case`
+(2026-12-01). A path is found as a bare name is, from where it is
+written: the namespace's own, its imports', the core's last, else the
+path as written, so `io.stdin.read` is `core.io.stdin.read` from
+anywhere, and a program's own `case.title` is found before the core's
+`case`; an import's path is found so too, `case.*` being `core.case.*`.
+The root is main, the program's own namespace, the REPL's too, which
+imports the core and nothing else. Expanded code keeps its paths; a
+message, a name taken out of a quotation, and `name#`'s symbol show the
+shortest name the root finds the word by, `dup` for `core.dup`,
+`io.stdin.read` for `core.io.stdin.read`. The core exports all of its words for now; which it keeps
 as internals, reached by importing them by path, is to come. `import#: [| math.*
 io.file.read |] ;` makes names local, each by its last part, or all that a
 namespace exports; `math.export#: [| pi |] ;` says what may be reached from

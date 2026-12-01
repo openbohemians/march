@@ -58,6 +58,19 @@ impl Session {
         s
     }
 
+    /// A session with the core, and each clause the core defines as its
+    /// check found it, for the views: what `march8 serve` shows of the
+    /// core.
+    pub fn core_viewed() -> (Self, Vec<stage::View>) {
+        let mut s = Self::bare();
+        s.stage.core = true;
+        s.stage.views = Some(Vec::new());
+        s.eval(CORE).expect("the core vocabulary compiles");
+        s.stage.core = false;
+        let views = s.stage.views.take().unwrap_or_default();
+        (s, views)
+    }
+
     /// A session with the primitives only.
     pub fn bare() -> Self {
         Self {

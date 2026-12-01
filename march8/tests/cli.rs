@@ -200,6 +200,24 @@ fn serve_gives_the_views_as_json() {
     ));
     let json = march8::serve::views("sq: < i64 >. [ dup ");
     assert!(json.contains("\"error\":{\"message\":\"1:14: `[` is never closed\",\"at\":[1,14]}"));
+    // Each word's namespace, and each namespace's imports and exports, the
+    // root's path empty, for the words column and a namespace's page
+    // (doc/design/VIEWS.md 8).
+    let json = march8::serve::views(
+        "math.sq: < i64 >. dup * ;\nmath.export#: [| sq |] ;\nimport#: [| math.* |] ;\ntwice: < i64 >. sq sq ;\n",
+    );
+    assert!(json.contains("\"name\":\"math.sq\",\"ns\":\"math\""));
+    assert!(json.contains("\"name\":\"twice\",\"ns\":\"\""));
+    assert!(json.contains(
+        "\"spaces\":[{\"path\":\"\",\"imports\":[\"math.*\"],\"exports\":null},{\"path\":\"math\",\"imports\":null,\"exports\":[\"sq\"]}]"
+    ));
+    // And the core's, read only, each of its words a table, as a word of
+    // the file is.
+    let json = march8::serve::core();
+    assert!(json.contains(
+        "\"name\":\"core.over\",\"ns\":\"core\",\"head\":\"core.over: < a b >. … < a b a >.\""
+    ));
+    assert!(json.contains("\"name\":\"io.file.read\",\"ns\":\"io.file\""));
 }
 
 #[test]

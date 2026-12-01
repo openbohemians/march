@@ -5,8 +5,11 @@
 use crate::Session;
 use crate::error::Pos;
 use crate::show::{self, Steps, Table};
-use std::io::{BufRead, BufReader, Read, Write};
+use crate::stage::namespace_of;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// The page, in the binary so nothing needs hosting.
 const PAGE: &str = include_str!("serve.html");
@@ -17,17 +20,33 @@ const BODY: usize = 16 << 20;
 /// Serves the file at `path` on `port` until stopped.
 pub fn serve(path: &str, port: u16) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
+    // The core's views, the same each time, made once.
+    let core: Arc<str> = core().into();
     println!("march8 serve: http://127.0.0.1:{port}/  {path}");
+    // Each connection on its own thread, and one that says nothing let go:
+    // a browser opens connections ahead of asking on them, and one waited
+    // on would keep the rest from being answered.
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
-        if let Err(e) = answer(&mut stream, path) {
-            eprintln!("march8 serve: {e}");
-        }
+        let (path, core) = (path.to_string(), core.clone());
+        std::thread::spawn(move || {
+            let r = stream
+                .set_read_timeout(Some(QUIET))
+                .and_then(|()| answer(&mut stream, &path, &core));
+            if let Err(e) = r
+                && !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+            {
+                eprintln!("march8 serve: {e}");
+            }
+        });
     }
     Ok(())
 }
 
-fn answer(stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
+/// How long a connection may say nothing before it is let go.
+const QUIET: Duration = Duration::from_secs(10);
+
+fn answer(stream: &mut TcpStream, path: &str, core: &str) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -59,6 +78,7 @@ fn answer(stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
             reply(stream, "200 OK", "application/json", &json)
         }
         ("POST", "/views") => reply(stream, "200 OK", "application/json", &views(&body)),
+        ("GET", "/core") => reply(stream, "200 OK", "application/json", core),
         ("POST", "/save") => match std::fs::write(path, body.as_bytes()) {
             Ok(()) => reply(stream, "200 OK", "application/json", "{\"saved\":true}"),
             Err(e) => {
@@ -99,15 +119,42 @@ pub fn views(src: &str) -> String {
                 e.pos.map_or("null".into(), at)
             ),
         };
+        let spaces = list(s.stage.listed().into_iter().map(|(ns, i, e)| {
+            let names = |ps: Option<std::rc::Rc<[std::rc::Rc<str>]>>| {
+                ps.map_or("null".into(), |ps| {
+                    format!("[{}]", list(ps.iter().map(|p| quote(p))))
+                })
+            };
+            format!(
+                "{{\"path\":{},\"imports\":{},\"exports\":{}}}",
+                quote(&ns),
+                names(i),
+                names(e)
+            )
+        }));
         format!(
-            "{{\"steps\":[{}],\"tables\":[{}],\"error\":{error}}}",
+            "{{\"steps\":[{}],\"tables\":[{}],\"spaces\":[{spaces}],\"error\":{error}}}",
             list(steps.iter().map(steps_json)),
             list(tables.iter().map(table_json)),
         )
     });
     run.unwrap_or_else(|_| {
-        "{\"steps\":[],\"tables\":[],\"error\":{\"message\":\"march8 panicked: a bug in march8\",\"at\":null}}".into()
+        "{\"steps\":[],\"tables\":[],\"spaces\":[],\"error\":{\"message\":\"march8 panicked: a bug in march8\",\"at\":null}}".into()
     })
+}
+
+/// The core's views, as JSON, as the views of a source are: each clause
+/// the core defines, each word a table, read from core.march.
+pub fn core() -> String {
+    let (s, views) = Session::core_viewed();
+    let types = &s.stage.types;
+    let steps = show::steps(&views, crate::CORE, types);
+    let tables = show::families(&views, crate::CORE, types);
+    format!(
+        "{{\"steps\":[{}],\"tables\":[{}],\"spaces\":[],\"error\":null}}",
+        list(steps.iter().map(steps_json)),
+        list(tables.iter().map(table_json)),
+    )
 }
 
 fn steps_json(c: &Steps) -> String {
@@ -153,8 +200,9 @@ fn table_json(t: &Table) -> String {
         )
     }));
     format!(
-        "{{\"name\":{},\"head\":{},\"names\":{},\"columns\":[{columns}],\"ats\":[{}]}}",
+        "{{\"name\":{},\"ns\":{},\"head\":{},\"names\":{},\"columns\":[{columns}],\"ats\":[{}]}}",
         quote(&t.name),
+        quote(namespace_of(&t.name)),
         quote(&t.head),
         t.names.as_deref().map_or("null".into(), quote),
         list(t.ats.iter().map(|&p| at(p)))

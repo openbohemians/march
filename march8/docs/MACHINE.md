@@ -1380,8 +1380,13 @@ another) for writing FILE with its views beside it (doc/design/VIEWS.md
 clause the cursor is in drawn under its steps and its word's table,
 following the text as it is typed; Ctrl-S saves. `Views | Form`
 switches the middle to the form (VIEWS.md 7), where each clause's inputs,
-when and body are fields, written into the text on Enter. Each request compiles the text in a fresh session
-(`src/serve.rs`, the page `src/serve.html`).
+when and body are fields, written into the text on Enter, and `+ word`
+and `+ context` add a word or a clause of one. The words column is a
+tree of namespaces, the core folded at its foot; a namespace has a page
+of its imports, exports, words and namespaces, the first two fields in
+the form (VIEWS.md 8). Each request compiles the text in a fresh
+session; the core's views, `GET /core`, are made once, as the server
+starts (`src/serve.rs`, the page `src/serve.html`).
 
 ## Errors
 

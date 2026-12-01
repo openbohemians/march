@@ -1,8 +1,8 @@
 # Views
 
 Status: decided 2026-11-30 (Thomas: "That sounds spot on."). The views
-of sections 4 and 5, the page of section 6 and the form of section 7
-built the same day.
+of sections 4 and 5, the page of section 6, the form of section 7 and
+the namespaces of section 8 built the same day.
 
 ## 1. Why
 
@@ -179,7 +179,11 @@ saves the file.
   views stay, dimmed, under the error.
 - **It is small:** the server is Rust's own library, the page is in the
   binary, and each request compiles what is typed in a fresh session,
-  about 10 ms, `compiler/lower.march` about 700 for both views.
+  about 10 ms, `compiler/lower.march` about 700 for both views. Each
+  connection has its own thread, and one that says nothing is let go
+  after ten seconds: a browser opens connections before it asks on them,
+  and one waited on kept the rest unanswered (found in Chromium,
+  2026-11-30).
 
 ## 7. The form
 
@@ -215,20 +219,93 @@ words body (code)"):
   it as they follow typing.
 - A when of one word ending in `?`, `negative?`, is written as it is;
   more than one guard is shown and written as written.
+- **The stack and the table are ruled** in the form, lines between the
+  columns and the rows (Thomas: "a more table like display"); the views
+  keep theirs as they were.
+
+**Adding,** the form's way. Thomas asked for 'a "form way" to add a new
+word, and also to add a new context-- signature and condition':
+
+- **`+ context`,** under a word's clauses, opens a blank clause: inputs,
+  when and body. Enter writes it on the line after the word's last
+  clause.
+- **`+ word`,** atop the words column while the form is shown, opens the
+  same with a name above. Enter writes it after the word the page was
+  on, a blank line on each side, or at the end of the file. A name
+  already defined gets a context instead, after its last clause.
+- **A name march8 refuses turns red,** and nothing else happens until it
+  is fixed (Thomas: "the word should turn red and nothing else need to
+  happen until it is fixed"): `quoted?`, a test, with march8's reason
+  under it, "name it `quoted`". The page asks march8 as the name is
+  typed, by compiling a clause of it alone, so the rules for names stay
+  march8's.
+- Either is written as a clause, `name: < inputs [ when ] ? >. body ;`,
+  without a signature if neither inputs nor when is given; the page then
+  moves to it. Escape leaves it unwritten.
+- The form writes by what the last check found, so before it writes it
+  waits for a check of the text as it is, and its writes take turns.
 
 Every signature in `compiler/lower.march`, 260, comes back from its
 fields as it is written, and every body, 261, a third of them over more
 than one line, is found ending at the `;` the compiler ends it at.
 
-## 8. Next
+## 8. Namespaces
 
-1. The steps inside a bracket applied where it is written, `[ … ] .`,
+Thomas, 2026-11-30: "How about namespaces? We need to think about how we
+present that." The text stays as it is, a word defined by its path,
+`math.sq:`, a namespace's imports and exports words of its own,
+`math.import#:` and `math.export#:` (MACHINE.md); what changes is the
+page.
+
+Built 2026-11-30:
+
+- **The words column is a tree.** The root's words first, as defined;
+  then each namespace, which folds, its words and its own namespaces set
+  in under it, each word by its last name, `sq`; and at the foot the
+  core, folded, with its count, 133 words, its own and then its
+  namespaces, `case`, `io`. In the form, `+` beside a namespace adds a
+  word to it.
+- **A word's path is above its name,** each namespace on the way a link
+  to its page: `look.march › math ›` over `cube`. The file's name is the
+  root.
+- **A namespace has a page:** what it imports, in order, the core last,
+  as every namespace imports it; what it exports, or that it exports all
+  its words; a table of its words, how many contexts each has and what
+  it takes and leaves; and its namespaces, one level down, each a link.
+- **In the form, imports and exports are fields,** names in order.
+  Enter writes them into the text as the namespace's `import#` or
+  `export#`, the one there replaced, a new one before the namespace's
+  first word; emptied, the line goes. A word added to a namespace is
+  written by its path after the namespace's last word, its name typed
+  without the path, `math.` shown before the field.
+- **The core can be read, not changed.** A core word opens on a page as a
+  word of the file does, each clause as core.march defines it with its
+  context, stack and table, none of them leading into the text. Most say
+  they are checked where applied: the core's signatures name type
+  variables, `over: < a b >.`. The server makes the core's views once, as
+  it starts.
+
+A namespace or a core word stays on the page until the cursor moves in
+the code; a click there goes back to the word it is in.
+
+**Words by context,** another view, and the one these headings point
+to: the page groups contexts under a word, `##` under `#`, as march7's
+SURFACE.md grouped words under a context. Thomas: "One of the things we
+will ultimately do is show words by context. As you said, it is just
+another view. But that view makes all the difference -- thinking in
+terms of context."
+
+## 9. Next
+
+1. Words by context (section 8).
+2. Where a name in a body resolves: the word's own namespace, an import,
+   or the core.
+3. The steps inside a bracket applied where it is written, `[ … ] .`,
    which most of `lower.march`'s bodies are.
-2. A clause with no signature viewed for inputs given, as it would be
+4. A clause with no signature viewed for inputs given, as it would be
    checked where applied.
-3. The store: words by the hash of their Low Stack, names as labels.
-4. More of a word in the form: its body, and the word edited as its
-   table.
+5. The store: words by the hash of their Low Stack, names as labels.
+6. More of a word in the form: the word edited as its table.
 
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not
 committed, waits on this: it becomes a question of how a view shows a

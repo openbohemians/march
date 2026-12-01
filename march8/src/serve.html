@@ -8,7 +8,7 @@
 :root {
   --bg: #f7f6f2; --panel: #ffffff; --fg: #1d1d1f; --muted: #6d6c70;
   --line: #e2dfd8; --accent: #2f62c8; --bad: #b8322a; --warn: #a86a12;
-  --code: #f1efe9; --pick: #e8eefc; --cell-l: 89%; --cell-s: 55%;
+  --code: #f1efe9; --pick: #e8eefc; --cell-l: 89%; --cell-s: 55%; --rule: #cdc8bd;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
   --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -16,27 +16,32 @@
   :root:not([data-theme="light"]) {
     --bg: #141416; --panel: #1b1b1e; --fg: #e7e5e1; --muted: #9b9aa0;
     --line: #2d2d31; --accent: #82a8ff; --bad: #ff7a6e; --warn: #e2ab55;
-    --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%;
+    --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%; --rule: #45454c;
   }
 }
 :root[data-theme="dark"] {
   --bg: #141416; --panel: #1b1b1e; --fg: #e7e5e1; --muted: #9b9aa0;
   --line: #2d2d31; --accent: #82a8ff; --bad: #ff7a6e; --warn: #e2ab55;
-  --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%;
+  --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%; --rule: #45454c;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
   background: var(--bg); color: var(--fg); font: 14px/1.45 var(--ui);
-  display: grid; grid-template-rows: auto minmax(0, 1fr);
+  display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr);
 }
 header {
   display: flex; gap: 16px; align-items: baseline; padding: 8px 16px;
   border-bottom: 1px solid var(--line); background: var(--panel);
 }
 header .name { font-weight: 600; }
-header .path { font-family: var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-header .state { margin-left: auto; color: var(--muted); white-space: nowrap; }
+/* A long path gives way, so the rest of the header stays in view. */
+header .path {
+  flex: 1 1 0; min-width: 0; font-family: var(--mono); color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+}
+header > :not(.path) { flex: none; }
+header .state { color: var(--muted); white-space: nowrap; }
 header .state b { font-weight: 600; color: var(--fg); }
 header .state .bad { color: var(--bad); }
 header button {
@@ -120,6 +125,40 @@ textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; ov
 .leaves { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 28px; }
 .leaves .by { font-size: 12px; color: var(--muted); margin-left: 6px; }
 .leaves .fails { color: var(--bad); font-size: 13px; }
+/* Adding a word, or a context to one. */
+.add {
+  font: 12px var(--ui); padding: 1px 8px; border: 1px dashed var(--line); border-radius: 5px;
+  background: transparent; color: var(--accent); cursor: pointer;
+}
+.add:hover { border-color: var(--accent); }
+.add-word { display: none; }
+body.form .add-word { display: inline-block; }
+.clause.new { border-left-style: dashed; }
+.field.name { font: 700 22px/1.2 var(--mono); margin: 0 0 10px; }
+.field.bad { border-color: var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--panel)); }
+.field.bad:focus { outline-color: var(--bad); }
+.hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+/* Where a word or namespace is, above its name. */
+.crumbs { font: 12.5px var(--mono); color: var(--muted); margin: 0 0 2px; }
+.crumbs a { color: var(--accent); cursor: pointer; }
+.crumbs a:hover { text-decoration: underline; }
+.prefix { font: 700 22px/1.2 var(--mono); color: var(--muted); padding: 5px 2px 0 0; }
+.namerow { display: flex; align-items: flex-start; }
+.clausetext {
+  font: 13px/1.5 var(--mono); background: var(--code); padding: 6px 10px; border-radius: 6px;
+  white-space: pre-wrap; margin: 0 0 6px;
+}
+/* A namespace's page. */
+.chips { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-height: 28px; }
+.chip { font: 12.5px var(--mono); padding: 1px 8px; border-radius: 5px; background: var(--code); cursor: pointer; }
+.chip.quiet { cursor: default; color: var(--muted); background: transparent; border: 1px dashed var(--line); }
+.list { border-collapse: collapse; margin-top: 2px; }
+.list th, .list td { border: 1px solid var(--rule); padding: 3px 10px; text-align: left; vertical-align: top; }
+.list th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--code); }
+.list td { font: 13px var(--mono); }
+.list tbody tr { cursor: pointer; }
+.list tbody tr:hover td { color: var(--accent); }
+.hint.bad { color: var(--bad); }
 .note { font-size: 12px; white-space: nowrap; }
 .note.fails { color: var(--bad); }
 .note.stops { color: var(--warn); }
@@ -131,6 +170,18 @@ textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; ov
 .family tbody tr { cursor: pointer; }
 .family tbody tr:hover td { color: var(--accent); }
 .family tbody tr.here td { background: var(--pick); }
+/* In the form, the stack and the table ruled: lines between the columns
+   and the rows. */
+.form-clause .diagram table, .form-clause .family table { border-collapse: collapse; border-spacing: 0; }
+.form-clause .diagram th, .form-clause .diagram td { border: 1px solid var(--rule); border-radius: 0; }
+.form-clause .diagram th { padding: 3px 8px; }
+.form-clause .diagram th.head { background: var(--code); }
+.form-clause .cell, .form-clause .none { border-radius: 0; padding: 3px 8px; }
+.form-clause .note { padding: 3px 8px; }
+.form-clause .family .names { margin-left: 0; }
+.form-clause .family table { margin-left: 0; }
+.form-clause .family th, .form-clause .family td { border: 1px solid var(--rule); padding: 3px 10px; }
+.form-clause .family thead th { background: var(--code); }
 .words {
   display: flex; flex-direction: column; overflow: auto; min-height: 0;
   min-width: 9em; max-width: 16em; padding: 12px 8px 32px; border-right: 1px solid var(--line);
@@ -139,12 +190,27 @@ textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; ov
    otherwise shrink to fit the column, and the words overlap. */
 .words > * { flex: none; }
 .words h3 { margin: 0 8px 6px; }
+.words .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 8px 6px; }
+.words .head h3 { margin: 0; }
 .words .quiet { margin: 0 8px; }
 .words a {
   font: 13px/20px var(--mono); padding: 0 8px; border-radius: 5px; color: var(--fg);
   text-decoration: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .words a:hover { color: var(--accent); }
+/* The tree: namespaces fold, each level set in. */
+.words a.w { padding-left: calc(8px + var(--d, 0) * 14px); }
+.words .ns {
+  display: flex; align-items: center; gap: 2px; padding-left: calc(var(--d, 0) * 14px); margin-top: 4px;
+  font: 600 13px/20px var(--mono);
+}
+.words .ns .space { flex: 1; padding: 0 4px; }
+.words .fold {
+  width: 16px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 11px;
+}
+.words .count { font: 11px var(--ui); color: var(--muted); margin-right: 6px; }
+.words .ns .add { padding: 0 6px; }
+.words .core-node { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
 .words a.here { background: var(--pick); color: var(--accent); }
 </style>
 </head>
@@ -157,7 +223,7 @@ textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; ov
   <button id="save" title="Ctrl-S">Save</button>
 </header>
 <main>
-  <nav class="words" id="words"><h3>Words</h3></nav>
+  <nav class="words" id="words"><div class="head"><h3>Words</h3></div></nav>
   <div class="editor">
     <div class="gutter" id="gutter">1</div>
     <textarea id="ed" spellcheck="false" wrap="off" autocomplete="off"></textarea>
@@ -178,6 +244,16 @@ const store = (() => { try { return window.localStorage || null; } catch { retur
 let panel = (store && store.getItem("march8.panel")) || "views";
 // While the form writes into the text, the panel is not made again.
 let quiet = false;
+// A word or a context being added in the form, not yet written, and a
+// field to put the cursor in when the panel is next made.
+let adding = null, refocus = null;
+// Whether the text has changed since the last check began.
+let dirty = false;
+// The core's views, read once; the file's name; a namespace or a core word
+// shown in place of the word the cursor is in, until the cursor moves; and
+// which namespaces in the words column are open.
+let core = null, fileName = "", pick = null;
+const fold = new Map();
 
 // Text, safe in HTML.
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -195,6 +271,7 @@ function cursor() {
   return [before.length, before[before.length - 1].length + 1];
 }
 function jump(at) {
+  pick = null;
   const o = offset(at);
   ed.focus();
   ed.setSelectionRange(o, o);
@@ -224,9 +301,16 @@ function state() {
 
 async function load() {
   const j = await (await fetch("/source")).json();
-  document.getElementById("path").textContent = j.path;
-  document.title = j.path.split("/").pop() + " · march8";
+  // Cut from its start when long, so the file's name shows; the marks keep
+  // its slashes in place, read right to left.
+  document.getElementById("path").textContent = "\u200e" + j.path + "\u200e";
+  fileName = j.path.split("/").pop();
+  document.title = fileName + " · march8";
+  fetch("/core").then(r => r.json()).then(j => { core = j; listed = null; render(); }).catch(() => {});
   ed.value = j.text;
+  // The cursor at the top, as a file opens, not at its end.
+  ed.setSelectionRange(0, 0);
+  ed.scrollTop = 0;
   saved = j.text;
   numbers();
   check();
@@ -234,6 +318,7 @@ async function load() {
 
 async function check() {
   const n = ++seq;
+  dirty = false;
   checking = true;
   state();
   try {
@@ -248,10 +333,11 @@ async function check() {
     data = lost ? { ...data, error: j.error, stale: true } : j;
   } catch (e) {
     if (n !== seq) return;
-    data = { steps: [], tables: [], error: { message: "march8 serve is not answering: " + e, at: null } };
+    data = { steps: [], tables: [], spaces: [], error: { message: "march8 serve is not answering: " + e, at: null } };
   }
   checking = false;
   render();
+  refocus = null;
 }
 
 async function save() {
@@ -288,7 +374,7 @@ function hue(name) {
 
 // Each step with the stack after it beneath, the deepest at the bottom,
 // so a value left in place stays on its row.
-function diagram(c) {
+function diagram(c, link = true) {
   if (!c.steps) {
     return `<p><code>${esc(c.text)} ;</code></p><p class="quiet">It has no signature, or takes values for inputs, so it is checked where it is applied.</p>`;
   }
@@ -296,7 +382,7 @@ function diagram(c) {
   let h = `<div class="diagram"><table><tr>`;
   c.steps.forEach((s, k) => {
     const cls = [k === 0 ? "head" : "", s.mark || ""].join(" ");
-    h += `<th class="${cls}" data-at="${s.at}" title="${esc(s.text)}">${esc(s.text)}</th>`;
+    h += `<th class="${cls}"${link ? ` data-at="${s.at}"` : ""} title="${esc(s.text)}">${esc(s.text)}</th>`;
   });
   h += `</tr>`;
   for (let r = 0; r < deep; r++) {
@@ -321,7 +407,7 @@ function diagram(c) {
   return h + `</table></div>`;
 }
 
-function family(t, c) {
+function family(t, c, link = true) {
   let h = `<div class="family"><div class="head">${esc(t.head)}</div>`;
   if (t.names) h += `<div class="names">${esc(t.names)}</div>`;
   h += `<table>`;
@@ -329,7 +415,7 @@ function family(t, c) {
   h += `<tbody>`;
   t.ats.forEach((at, k) => {
     const here = c && cmp(at, c.at) === 0 ? "here" : "";
-    h += `<tr class="${here}" data-at="${at}">${t.columns.map(col => `<td>${esc(col.cells[k])}</td>`).join("")}</tr>`;
+    h += `<tr class="${here}" ${link ? `data-at="${at}"` : ""}>${t.columns.map(col => `<td>${esc(col.cells[k])}</td>`).join("")}</tr>`;
   });
   return h + `</tbody></table></div>`;
 }
@@ -337,29 +423,189 @@ function family(t, c) {
 // The words defined, in the order defined, the one the cursor is in marked.
 // The list is made again only when the words change, so it keeps its place.
 function words(t) {
-  const key = data.tables.map(w => w.name + " " + w.ats[0]).join("\n");
+  const key = JSON.stringify([data.tables.map(w => w.name + " " + w.ats[0]), data.spaces.map(x => x.path), [...fold], !!core]);
   if (key !== listed) {
     listed = key;
-    wordsEl.innerHTML = `<h3>Words</h3>` + (data.tables.length
-      ? data.tables.map(w => `<a data-at="${w.ats[0]}" data-name="${esc(w.name)}" title="${esc(w.head)}">${esc(w.name)}</a>`).join("")
-      : `<p class="quiet">None yet.</p>`);
+    const user = build(data.tables.map(w => ({ ...w, short: shortName(w) })), data.spaces.map(x => x.path).filter(Boolean));
+    let h = `<div class="head"><h3>Words</h3><button class="add add-word" data-add="word" data-ns="" title="Add a word">+ word</button></div>`;
+    h += data.tables.length || data.spaces.length ? items(user, "u", 0) : `<p class="quiet">None yet.</p>`;
+    if (core) {
+      // The core: its own words, then its namespaces, `case`, `io`.
+      const open = isOpen("c:");
+      h += `<div class="ns core-node"><button class="fold" data-fold="c:">${open ? "▾" : "▸"}</button>`
+        + `<a class="space" data-item="cs:" data-space="" data-core="1">core</a><span class="count">${core.tables.length}</span></div>`;
+      if (open) h += items(build(core.tables.map(w => ({ ...w, short: shortName(w), ns: w.ns === "core" ? "" : w.ns })), []), "c", 1);
+    }
+    wordsEl.innerHTML = h;
   }
-  for (const a of wordsEl.querySelectorAll("a")) {
-    const here = !!t && a.dataset.name === t.name;
-    if (here !== a.classList.contains("here")) {
-      a.classList.toggle("here", here);
-      if (here) a.scrollIntoView({ block: "nearest" });
+  const here = pick ? (pick.word ? `c:${pick.word}` : `${pick.core ? "cs" : "us"}:${pick.space}`) : t ? `u:${t.name}` : null;
+  for (const a of wordsEl.querySelectorAll("[data-item]")) {
+    const on = a.dataset.item === here;
+    if (on !== a.classList.contains("here")) {
+      a.classList.toggle("here", on);
+      if (on) a.scrollIntoView({ block: "nearest" });
     }
   }
 }
+
+// A word's name without its namespace, `sq` of `math.sq`.
+const shortName = w => (w.ns ? w.name.slice(w.ns.length + 1) : w.name);
+
+// Words as a tree of their namespaces: a node's words, as defined, and its
+// namespaces, as first met.
+function build(entries, spaces) {
+  const root = { words: [], kids: new Map(), path: "" };
+  const node = path => {
+    let n = root, p = "";
+    for (const part of path ? path.split(".") : []) {
+      p = p ? `${p}.${part}` : part;
+      if (!n.kids.has(part)) n.kids.set(part, { words: [], kids: new Map(), path: p });
+      n = n.kids.get(part);
+    }
+    return n;
+  };
+  for (const e of entries) node(e.ns).words.push(e);
+  for (const x of spaces) node(x);
+  return root;
+}
+
+// Whether a namespace in the column is open: the file's are, the core's not.
+const isOpen = k => (fold.has(k) ? fold.get(k) : k[0] === "u");
+
+function items(n, side, depth) {
+  let h = "";
+  for (const w of n.words) {
+    h += side === "u"
+      ? `<a class="w" style="--d:${depth}" data-item="u:${esc(w.name)}" data-at="${w.ats[0]}" title="${esc(w.head)}">${esc(w.short)}</a>`
+      : `<a class="w" style="--d:${depth}" data-item="c:${esc(w.name)}" data-core-word="${esc(w.name)}" title="${esc(w.head)}">${esc(w.short)}</a>`;
+  }
+  for (const [part, k] of n.kids) {
+    const f = `${side}:${k.path}`, open = isOpen(f);
+    const path = k.path;
+    h += `<div class="ns" style="--d:${depth}"><button class="fold" data-fold="${esc(f)}">${open ? "▾" : "▸"}</button>`
+      + `<a class="space" data-item="${side}s:${esc(path)}" data-space="${esc(path)}"${side === "c" ? ` data-core="1"` : ""}>${esc(part)}</a>`
+      + (side === "u" ? `<button class="add add-word" data-add="word" data-ns="${esc(path)}" title="Add a word to ${esc(path)}">+</button>` : "")
+      + `</div>`;
+    if (open) h += items(k, side, depth + 1);
+  }
+  return h;
+}
+
+// Where a word or namespace is: the file, or the core, then each namespace
+// on the way, each a link to its page.
+function crumbs(ns, isCore) {
+  const parts = isCore && ns === "core" ? [] : ns ? ns.split(".") : [];
+  let h = `<nav class="crumbs"><a data-space=""${isCore ? ` data-core="1"` : ""}>${esc(isCore ? "core" : fileName)}</a>`;
+  let path = "";
+  for (const part of parts) {
+    path = path ? `${path}.${part}` : part;
+    h += ` › <a data-space="${esc(path)}"${isCore ? ` data-core="1"` : ""}>${esc(part)}</a>`;
+  }
+  return h + ` ›</nav>`;
+}
+
+// A namespace's page: what it imports, in order, the core always last; what
+// it exports; its words, each a link; and its namespaces. In the form, its
+// imports and exports are fields.
+function spacePage(p) {
+  const src = p.core ? core : data;
+  if (!src) return "";
+  const ns = p.core && p.space === "" ? "core" : p.space;
+  const parent = p.space.includes(".") ? p.space.slice(0, p.space.lastIndexOf(".")) : "";
+  const label = p.space ? p.space.split(".").pop() : p.core ? "core" : fileName;
+  let h = p.space ? crumbs(parent, p.core) : "";
+  h += `<h1>${esc(label)}</h1>`;
+  if (p.core) h += `<p class="hint">The core, core.march: every namespace imports it, last. Read only.</p>`;
+  const x = !p.core && data.spaces.find(x => x.path === p.space);
+  const imports = x && x.imports, exports = x && x.exports;
+  if (!p.core) {
+    if (panel === "form") {
+      h += `<section class="clause space-fields" data-key="space:${esc(p.space)}"><div class="fields">`;
+      h += listField(p.space, "imports", imports);
+      if (p.space) h += listField(p.space, "exports", exports);
+      h += `</div></section>`;
+    } else {
+      h += `<div class="fields"><label>imports</label><div class="chips">`
+        + (imports || []).map(i => `<span class="chip">${esc(i)}</span>`).join("")
+        + `<span class="chip quiet">core, last</span></div>`;
+      if (p.space) {
+        h += `<label>exports</label><div class="chips">`
+          + (exports ? exports.map(e => `<span class="chip">${esc(e)}</span>`).join("") : `<span class="chip quiet">all its words</span>`)
+          + `</div>`;
+      }
+      h += `</div>`;
+    }
+  }
+  const own = src.tables.filter(w => w.ns === ns);
+  h += `<h3>Words</h3>`;
+  if (own.length) {
+    h += `<table class="list"><thead><tr><th>word</th><th>contexts</th><th>takes … leaves</th></tr></thead><tbody>`;
+    for (const w of own) {
+      // What its clauses share, or else the inputs each takes.
+      const inputs = w.columns.find(col => col.title === "inputs");
+      const sig = w.head.slice(w.head.indexOf(":") + 1).trim() || (inputs ? [...new Set(inputs.cells)].join("  ") : "");
+      h += `<tr ${p.core ? `data-core-word="${esc(w.name)}"` : `data-at="${w.ats[0]}"`}><td>${esc(shortName(w))}</td><td>${w.ats.length}</td><td>${esc(sig)}</td></tr>`;
+    }
+    h += `</tbody></table>`;
+  } else h += `<p class="quiet">None of its own.</p>`;
+  if (!p.core && panel === "form") h += `<p><button class="add" data-add="word" data-ns="${esc(p.space)}">+ word</button></p>`;
+  // Its namespaces, one level down.
+  const below = new Set();
+  const all = src.tables.map(w => (p.core && w.ns === "core" ? "" : w.ns)).concat(p.core ? [] : data.spaces.map(x => x.path));
+  for (const n of all) {
+    if (n === p.space || !n) continue;
+    const rest = p.space ? (n.startsWith(p.space + ".") ? n.slice(p.space.length + 1) : null) : n;
+    if (rest) below.add(p.space ? `${p.space}.${rest.split(".")[0]}` : rest.split(".")[0]);
+  }
+  if (below.size) {
+    h += `<h3>Namespaces</h3><div class="chips">`
+      + [...below].map(n => `<span class="chip" data-space="${esc(n)}"${p.core ? ` data-core="1"` : ""}>${esc(n.split(".").pop())}</span>`).join("")
+      + `</div>`;
+  }
+  return h;
+}
+
+function listField(ns, field, items) {
+  const v = items ? items.join(" ") : "";
+  const holder = field === "imports" ? "none: the core only" : "all its words";
+  return `<label>${field}</label><input class="field" data-field="${field}" data-ns="${esc(ns)}" value="${esc(v)}" data-was="${esc(v)}" placeholder="${holder}" spellcheck="false" autocomplete="off" title="Names, in order; Enter writes them">`;
+}
+
+// A word of the core: its contexts, each as written in core.march, with its
+// stack and its table. Read only: its steps and rows lead nowhere.
+function coreWord(name) {
+  if (!core) return "";
+  const t = core.tables.find(w => w.name === name);
+  if (!t) return `<p class="quiet">No word ${esc(name)} in the core.</p>`;
+  let h = crumbs(t.ns, true) + `<h1>${esc(shortName(t))}</h1>`;
+  for (const k of core.steps.filter(k => k.name === name)) {
+    h += `<section class="clause${panel === "form" ? " form-clause" : ""}">`;
+    h += heading(k, false);
+    h += `<pre class="clausetext">${esc(k.text)} ;</pre>`;
+    if (k.steps) h += `<h3>Stack</h3>` + diagram(k, false);
+    h += `<h3>Table</h3>` + family(t, k, false);
+    h += `</section>`;
+  }
+  return h;
+}
+
 
 // A clause's context, its signature as written without the name before it
 // or the `.` that applies it: `< string i64 i64 [ text lo hi | lo hi gt ] ? >`.
 // One checked only where applied has none written.
 function context(c) {
+  if (c.sig) return `< ${[c.sig.inputs, ...c.sig.guards].filter(Boolean).join(" ")} >`;
   if (!c.steps) return null;
   const head = c.steps[0].text.split(" ").slice(1).join(" ");
   return head.endsWith(">.") ? head.slice(0, -1) : head;
+}
+
+// A context's heading, and under it, for a clause checked where it is
+// applied, that it is.
+function heading(k, link) {
+  const ctx = context(k), at = link ? ` data-at="${k.at}"` : "";
+  if (!ctx) return `<h2 class="quiet"${at}>checked where applied</h2>`;
+  return `<h2${at}>${esc(ctx)}</h2>` + (k.steps ? "" : `<p class="hint">Checked where it is applied.</p>`);
 }
 
 function render() {
@@ -368,33 +614,48 @@ function render() {
   // A field being typed in keeps its text and its place.
   const a = document.activeElement;
   const keep = a && a.classList && a.classList.contains("field")
-    ? { clause: a.closest(".clause").dataset.clause, field: a.dataset.field, value: a.value, s: a.selectionStart, e: a.selectionEnd }
+    ? { key: a.closest(".clause").dataset.key, field: a.dataset.field, value: a.value, s: a.selectionStart, e: a.selectionEnd }
     : null;
   let h = "";
   const c = data.steps.length ? clauseAt(cursor()) : null;
-  if (c) h += `<h1>${esc(c.name)}</h1>`;
+  const form = panel === "form";
+  if (adding && adding.kind === "context" && (pick || !c || adding.name !== c.name)) adding = null;
+  const newWord = form && adding && adding.kind === "word";
+  const t = c && data.tables.find(t => t.name === c.name);
+  if (c && !newWord && !pick) h += crumbs(t ? t.ns : "", false) + `<h1>${esc(t ? shortName(t) : c.name)}</h1>`;
   const e = data.error;
   if (e) h += `<div class="error">${esc(e.message)}${e.at ? ` <a href="#" data-at="${e.at}">go</a>` : ""}</div>`;
   h += `<div class="${data.stale ? "stale" : ""}">`;
-  if (!c) h += `<p class="quiet">No clauses yet. A clause with a signature, <code>sq: &lt; i64 &gt;. dup * ;</code>, shows its stack here.</p>`;
-  const t = c && data.tables.find(t => t.name === c.name);
   const clauses = c ? data.steps.filter(k => k.name === c.name) : [];
-  h += panel === "form" ? formClauses(clauses, c, t) : viewClauses(clauses, c, t);
+  if (newWord) h += newClause();
+  else if (pick) h += pick.word ? coreWord(pick.word) : spacePage(pick);
+  else if (!c) h += `<p class="quiet">No clauses yet. A clause with a signature, <code>sq: &lt; i64 &gt;. dup * ;</code>, shows its stack here.</p>`;
+  else if (form) {
+    h += formClauses(clauses, c, t);
+    if (c) h += adding ? newClause() : `<button class="add" data-add="context" title="Add a context to ${esc(c.name)}">+ context</button>`;
+  } else h += viewClauses(clauses, c, t);
   viewsEl.innerHTML = h + `</div>`;
-  if (keep) {
-    const f = viewsEl.querySelector(`.clause[data-clause="${keep.clause}"] .field[data-field="${keep.field}"]`);
+  const want = keep || refocus;
+  if (want) {
+    const f = viewsEl.querySelector(`.clause[data-key="${quoted(want.key)}"] .field[data-field="${want.field}"]`);
     if (f) {
-      f.value = keep.value;
-      f.classList.toggle("changed", f.value.trim() !== f.dataset.was);
+      if (want.value !== undefined) {
+        f.value = want.value;
+        if (f.tagName === "TEXTAREA") f.rows = f.value.split("\n").length;
+        if (!f.closest(".new")) f.classList.toggle("changed", f.value.trim() !== f.dataset.was);
+      }
       f.focus();
-      f.setSelectionRange(keep.s, keep.e);
+      if (want.s !== undefined) f.setSelectionRange(want.s, want.e);
+      refocus = null;
     }
   }
   words(t);
-  // When the cursor moves to another clause, its section into view.
-  const key = c ? `${c.name} ${c.at}` : "";
+  // When the cursor moves to another clause, its section into view; a page
+  // picked, from its top.
+  const key = pick ? JSON.stringify(pick) : c ? `${c.name} ${c.at}` : "";
   if (key !== shown) {
     shown = key;
+    if (pick) viewsEl.scrollTop = 0;
     const sec = viewsEl.querySelector(".clause.here");
     if (sec) {
       const first = sec === viewsEl.querySelector(".clause");
@@ -408,10 +669,9 @@ function render() {
 // `#` the word, `##` each context.
 function viewClauses(clauses, c, t) {
   let h = "";
-  for (const k of clauses) {
-    const ctx = context(k);
-    h += `<section class="clause ${k === c ? "here" : ""}" data-clause="${k.at}">`;
-    h += ctx ? `<h2 data-at="${k.at}">${esc(ctx)}</h2>` : `<h2 class="quiet" data-at="${k.at}">checked where applied</h2>`;
+  for (const [i, k] of clauses.entries()) {
+    h += `<section class="clause ${k === c ? "here" : ""}" data-key="${esc(k.name)}#${i}">`;
+    h += heading(k, true);
     h += `<h3>Stack</h3>` + diagram(k);
     if (t) h += `<h3>Table</h3>` + family(t, k);
     h += `</section>`;
@@ -424,11 +684,11 @@ function viewClauses(clauses, c, t) {
 // check. Enter writes them into the text; Escape puts them back.
 function formClauses(clauses, c, t) {
   let h = "";
-  for (const k of clauses) {
+  for (const [i, k] of clauses.entries()) {
     const g = k.sig;
     const guards = g ? g.guards : [];
     const inputs = g ? g.inputs : "", when = whenText(guards);
-    h += `<section class="clause ${k === c ? "here" : ""}" data-clause="${k.at}" data-raw="${guards.length > 1 ? 1 : 0}">`;
+    h += `<section class="clause form-clause ${k === c ? "here" : ""}" data-key="${esc(k.name)}#${i}" data-raw="${guards.length > 1 ? 1 : 0}">`;
     h += `<div class="fields">`;
     h += `<label>inputs</label><input class="field" data-field="inputs" value="${esc(inputs)}" data-was="${esc(inputs)}" placeholder="none written: checked where applied" spellcheck="false" autocomplete="off">`;
     h += `<label>when</label><input class="field" data-field="when" value="${esc(when)}" data-was="${esc(when)}" placeholder="always" spellcheck="false" autocomplete="off">`;
@@ -441,6 +701,233 @@ function formClauses(clauses, c, t) {
     h += `</section>`;
   }
   return h;
+}
+
+// Text safe inside a quoted attribute selector.
+const quoted = v => v.replace(/["\\]/g, "\\$&");
+
+// Writes into the text one at a time, each by the views of the one before.
+let turn = Promise.resolve();
+function inTurn(fn) {
+  const p = turn.then(fn);
+  turn = p.catch(() => {});
+  return p;
+}
+
+// The views brought up to date with the text, before writing by them.
+async function settled() {
+  if (dirty || checking) {
+    clearTimeout(timer);
+    await check();
+  }
+}
+
+// A clause by its key, its word and its place among the word's clauses.
+function byKey(key) {
+  const i = key.lastIndexOf("#");
+  return data.steps.filter(k => k.name === key.slice(0, i))[Number(key.slice(i + 1))] || null;
+}
+
+// A word, or a context of one, being added: the fields of a clause, and a
+// name for a word, written into the text on Enter.
+function newClause() {
+  const v = adding.values, word = adding.kind === "word";
+  const input = (f, holder) =>
+    `<input class="field" data-field="${f}" value="${esc(v[f])}" data-was="${esc(v[f])}" placeholder="${holder}" spellcheck="false" autocomplete="off">`;
+  let h = `<section class="clause here new" data-key="new">`;
+  if (word && adding.ns) h += crumbs(adding.ns.includes(".") ? adding.ns.slice(0, adding.ns.lastIndexOf(".")) : "", false);
+  const field = `<input class="field name${adding.problem ? " bad" : ""}" data-field="name" value="${esc(v.name)}" data-was="${esc(v.name)}" placeholder="its name" spellcheck="false" autocomplete="off">`;
+  h += !word ? `<h3>New context</h3>`
+    : adding.ns ? `<div class="namerow"><span class="prefix">${esc(adding.ns)}.</span>${field}</div>` : field;
+  h += `<div class="fields">`;
+  h += `<label>inputs</label>` + input("inputs", "the types it takes, or none written");
+  h += `<label>when</label>` + input("when", "always");
+  h += `<label class="top">body</label><textarea class="field" data-field="body" rows="${v.body.split("\n").length}" data-was="${esc(v.body)}" wrap="off" spellcheck="false" autocomplete="off" title="Enter adds it; Shift-Enter for a new line">${esc(v.body)}</textarea>`;
+  h += `<label>leaves</label><div class="leaves"><span class="by">found by its check, once it is written</span></div>`;
+  h += `</div>`;
+  const where = !word ? `as a context of <code>${esc(adding.name)}</code>, after its last`
+    : adding.after ? `after <code>${esc(adding.after)}</code>` : "at the end of the file";
+  if (adding.problem) h += `<p class="hint bad">${esc(adding.problem)}</p>`;
+  h += `<p class="hint">Enter adds it ${where}; Escape leaves it unwritten.</p>`;
+  return h + `</section>`;
+}
+
+function startAdding(kind, ns = "") {
+  if (!data) return;
+  if (panel !== "form") showPanel("form");
+  const c = data.steps.length ? clauseAt(cursor()) : null;
+  if (kind === "context" && !c) kind = "word";
+  // A word of a namespace goes after the namespace's last word, if it has one.
+  const latest = w => w.ats.reduce((a, b) => (cmp(a, b) < 0 ? b : a));
+  const mine = ns ? data.tables.filter(w => w.ns === ns) : [];
+  const last = mine.length ? mine.reduce((a, b) => (cmp(latest(a), latest(b)) < 0 ? b : a)) : null;
+  adding = { kind, ns, name: kind === "context" ? c.name : null, after: last ? last.name : c ? c.name : null,
+    values: { name: "", inputs: "", when: "", body: "" }, problem: null };
+  refocus = { key: "new", field: kind === "word" ? "name" : "inputs" };
+  render();
+}
+
+// Line and column, from 1, of an offset in the text.
+function posOf(o) {
+  const before = ed.value.slice(0, o).split("\n");
+  return [before.length, before[before.length - 1].length + 1];
+}
+
+// Where the `;` of a word's last clause in the text is; -1 if none.
+function lastEnd(name) {
+  const ks = data.steps.filter(k => k.name === name);
+  if (!ks.length) return -1;
+  const last = ks.reduce((a, b) => (cmp(a.at, b.at) < 0 ? b : a));
+  const b = bodyOf(last.at);
+  return b ? b.semi : -1;
+}
+
+// The word or context being added, written into the text as a clause: a
+// context of a word on the line after its last clause, a new word after
+// the word the page was on, a blank line between, or at the end.
+function add() {
+  const job = adding;
+  if (!job) return;
+  const name = job.kind === "word" ? fullName(job) : job.name;
+  return inTurn(async () => {
+    // A name march8 refuses turns red, and nothing is written.
+    if (job.kind === "word") {
+      const p = await nameProblem(name);
+      if (p) {
+        job.problem = p;
+        refocus = { key: "new", field: "name" };
+        render();
+        return;
+      }
+    }
+    await addNow(job, name);
+  });
+}
+
+// A name as typed, without a `:` after it, and with its namespace.
+const nameOf = v => v.trim().replace(/:$/, "");
+const fullName = job => {
+  const b = nameOf(job.values.name);
+  return b && job.ns ? `${job.ns}.${b}` : b;
+};
+
+// Why march8 refuses a name for a word, asked by compiling a clause of it
+// alone, or null if it takes it.
+const names = new Map();
+async function nameProblem(name) {
+  if (!name) return "It needs a name.";
+  if (/\s/.test(name)) return "A name is one word.";
+  if (!names.has(name)) {
+    try {
+      const j = await (await fetch("/views", { method: "POST", body: `${name}: ;\n` })).json();
+      names.set(name, j.error ? j.error.message.split("\n")[0].replace(/^\d+:\d+: /, "") : null);
+    } catch {
+      return null;
+    }
+  }
+  return names.get(name);
+}
+
+// The name asked about as it is typed, and red while it is refused.
+let nameTimer = null;
+function checkName(job) {
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(async () => {
+    const name = fullName(job);
+    const p = name ? await nameProblem(name) : null;
+    if (adding !== job || fullName(job) !== name || p === job.problem) return;
+    job.problem = p;
+    render();
+  }, 150);
+}
+async function addNow(job, name) {
+  await settled();
+  const v = job.values;
+  const inputs = v.inputs.trim().split(/\s+/).filter(Boolean).join(" ");
+  const parts = [inputs, guardText(v.when.trim(), false)].filter(Boolean);
+  const body = v.body.trim();
+  const clause = `${name}:${parts.length ? ` < ${parts.join(" ")} >.` : ""}${body ? ` ${body}` : ""} ;`;
+  // A word already defined gets a context, wherever it was asked for.
+  const count = data.steps.filter(k => k.name === name).length, known = count > 0;
+  const anchor = known ? name : job.after;
+  const semi = anchor ? lastEnd(anchor) : -1;
+  const t = ed.value;
+  let at, text;
+  if (semi >= 0) {
+    const eol = t.indexOf("\n", semi);
+    at = eol < 0 ? t.length : eol;
+    // A new word in the middle of a run of lines is set apart after too.
+    const next = t.slice(at + 1).split("\n")[0];
+    text = known ? "\n" + clause : "\n\n" + clause + (eol >= 0 && next.trim() ? "\n" : "");
+  } else {
+    at = t.length;
+    text = (t && !t.endsWith("\n") ? "\n" : "") + (t.trim() ? "\n" : "") + clause + "\n";
+  }
+  const start = at + text.indexOf(clause);
+  if (adding === job) adding = null;
+  pick = null;
+  write(at, at, text, start);
+  ed.blur();
+  refocus = { key: `${name}#${count}`, field: "body" };
+}
+
+// A namespace's imports or exports, from its field, written into the text as
+// its `import#` or `export#`: the one there replaced, or removed if none are
+// left, or one added before the namespace's first word.
+function writeList(f) {
+  const ns = f.dataset.ns, key = f.dataset.field === "imports" ? "import#" : "export#";
+  const names = f.value.trim().split(/\s+/).filter(Boolean);
+  if (names.join(" ") === f.dataset.was) return;
+  return inTurn(async () => {
+    await settled();
+    const head = `${ns ? ns + "." : ""}${key}:`;
+    const text = names.length ? `${head} [| ${names.join(" ")} |] ;` : "";
+    const t = ed.value;
+    let from, to, put = text;
+    const span = defSpan(head);
+    if (span) {
+      [from, to] = [span.from, span.semi + 1];
+      const line = t.lastIndexOf("\n", from - 1) + 1;
+      if (!text && !t.slice(line, from).trim() && t[to] === "\n") [from, to] = [line, to + 1];
+    } else if (text) {
+      const mine = data.tables.filter(w => w.ns === ns).flatMap(w => w.ats);
+      const first = mine.length ? mine.reduce((a, b) => (cmp(a, b) < 0 ? a : b)) : null;
+      from = to = first ? offset([first[0], 1]) : t.length;
+      put = first ? text + "\n" : (t && !t.endsWith("\n") ? "\n" : "") + text + "\n";
+    } else return;
+    const cur = ed.selectionStart;
+    const back = document.activeElement;
+    write(from, to, put, cur >= to ? cur + put.length - (to - from) : cur);
+    if (back && back.isConnected && back !== ed) back.focus();
+  });
+}
+
+// Where a definition is written, by its head, `math.import#:`, to its `;`.
+function defSpan(head) {
+  let depth = 0;
+  for (const [k, e, w] of wordsFrom(0)) {
+    if (w === head && depth === 0) {
+      const semi = clauseEnd(e);
+      return semi < 0 ? null : { from: k, semi };
+    }
+    if (opens(w)) depth++;
+    else if (closes(w)) depth--;
+  }
+  return null;
+}
+
+// Text written into the editor as an edit there, so it can be undone there,
+// the cursor left at a place, and checked.
+function write(from, to, text, at) {
+  quiet = true;
+  ed.focus();
+  ed.setSelectionRange(from, to);
+  if (!document.execCommand("insertText", false, text)) ed.setRangeText(text, from, to, "end");
+  ed.setSelectionRange(at, at);
+  quiet = false;
+  numbers();
+  clearTimeout(timer);
+  check();
 }
 
 // A clause's guards as its when field shows them: one bracket by what is
@@ -534,7 +1021,7 @@ function bodyOf(at) {
 // The fields of a clause written into the text, its signature and its
 // body, as one edit there, so it can be undone there. What was not changed
 // is left as written, its spacing and lines with it.
-function commit(f) {
+async function commit(f) {
   const sec = f.closest(".clause");
   const field = n => sec.querySelector(`.field[data-field="${n}"]`);
   const inputs = field("inputs").value.trim().split(/\s+/).filter(Boolean).join(" ");
@@ -543,32 +1030,28 @@ function commit(f) {
   const sigChanged = inputs !== field("inputs").dataset.was || when !== field("when").dataset.was;
   const bodyChanged = body !== field("body").dataset.was;
   if (!sigChanged && !bodyChanged) return;
-  const at = sec.dataset.clause.split(",").map(Number);
-  const b = bodyOf(at);
+  const key = sec.dataset.key, raw = sec.dataset.raw === "1";
+  return inTurn(() => rewrite(key, raw, { inputs, when, body, sigChanged, bodyChanged }));
+}
+async function rewrite(key, raw, { inputs, when, body, sigChanged, bodyChanged }) {
+  await settled();
+  const k = byKey(key);
+  const at = k && k.at;
+  const b = k && bodyOf(at);
   if (!b) {
     alert("This clause could not be found in the text.");
     return;
   }
   const { span, semi, text } = b;
-  const parts = [inputs, guardText(when, sec.dataset.raw === "1")].filter(Boolean);
+  const parts = [inputs, guardText(when, raw)].filter(Boolean);
   const sig = parts.length ? `< ${parts.join(" ")} >.` : "< >.";
   const sigText = !sigChanged ? ed.value.slice(span.from, span.to) : span.none ? ` ${sig}` : sig;
   const lead = text.match(/^\s*/)[0], trail = text.match(/\s*$/)[0];
   const now = bodyChanged ? body : text.trim();
   const middle = !now ? " " : text.trim() ? lead + now + trail : ` ${now} `;
-  quiet = true;
-  ed.focus();
-  ed.setSelectionRange(span.from, semi);
-  if (!document.execCommand("insertText", false, sigText + middle)) {
-    ed.setRangeText(sigText + middle, span.from, semi, "end");
-  }
-  const o = offset(at);
-  ed.setSelectionRange(o, o);
-  quiet = false;
-  f.focus();
-  numbers();
-  clearTimeout(timer);
-  check();
+  const back = document.activeElement;
+  write(span.from, semi, sigText + middle, offset(at));
+  if (back && back.isConnected && back !== ed) back.focus();
 }
 
 // A step, a row, a word or an error: the cursor to where it is written.
@@ -576,12 +1059,33 @@ function follow(ev) {
   const el = ev.target.closest("[data-at]");
   if (!el) return;
   ev.preventDefault();
+  adding = null;
   jump(el.dataset.at.split(",").map(Number));
 }
 viewsEl.addEventListener("click", follow);
 viewsEl.addEventListener("keydown", ev => {
   const f = ev.target;
   if (!f.classList || !f.classList.contains("field")) return;
+  if (f.dataset.ns !== undefined) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      writeList(f);
+    } else if (ev.key === "Escape") {
+      f.value = f.dataset.was;
+      f.classList.remove("changed");
+    }
+    return;
+  }
+  if (f.closest(".new")) {
+    if (ev.key === "Enter" && !ev.shiftKey) {
+      ev.preventDefault();
+      add();
+    } else if (ev.key === "Escape") {
+      adding = null;
+      render();
+    }
+    return;
+  }
   if (ev.key === "Enter" && !ev.shiftKey) {
     ev.preventDefault();
     commit(f);
@@ -596,14 +1100,48 @@ viewsEl.addEventListener("keydown", ev => {
 viewsEl.addEventListener("input", ev => {
   const f = ev.target;
   if (!f.classList || !f.classList.contains("field")) return;
-  f.classList.toggle("changed", f.value.trim() !== f.dataset.was);
   if (f.tagName === "TEXTAREA") f.rows = f.value.split("\n").length;
+  if (f.closest(".new")) {
+    adding.values[f.dataset.field] = f.value;
+    f.dataset.was = f.value;
+    if (f.dataset.field === "name") checkName(adding);
+  } else f.classList.toggle("changed", f.value.trim() !== f.dataset.was);
 });
+// `+ word` and `+ context`.
+function onAdd(ev) {
+  const b = ev.target.closest("[data-add]");
+  if (!b) return;
+  ev.preventDefault();
+  startAdding(b.dataset.add, b.dataset.ns || "");
+}
+viewsEl.addEventListener("click", onAdd);
+wordsEl.addEventListener("click", onAdd);
+// A namespace or a core word shown, or a namespace in the column opened or
+// closed.
+function onPick(ev) {
+  const el = ev.target.closest("[data-space],[data-core-word],[data-fold]");
+  if (!el) return;
+  ev.preventDefault();
+  if (el.dataset.fold !== undefined) {
+    fold.set(el.dataset.fold, !isOpen(el.dataset.fold));
+    listed = null;
+    render();
+    return;
+  }
+  adding = null;
+  pick = el.dataset.coreWord
+    ? { word: el.dataset.coreWord, core: true, caret: ed.selectionStart }
+    : { space: el.dataset.space, core: el.dataset.core === "1", caret: ed.selectionStart };
+  render();
+}
+viewsEl.addEventListener("click", onPick);
+wordsEl.addEventListener("click", onPick);
 const tabs = document.getElementById("tabs");
 function showPanel(p) {
   panel = p;
   if (store) store.setItem("march8.panel", p);
   for (const b of tabs.querySelectorAll("button")) b.classList.toggle("on", b.dataset.panel === p);
+  if (document.body) document.body.classList.toggle("form", p === "form");
   shown = null;
   render();
 }
@@ -614,13 +1152,20 @@ tabs.addEventListener("click", ev => {
 showPanel(panel);
 wordsEl.addEventListener("click", follow);
 ed.addEventListener("input", () => {
+  dirty = true;
   numbers();
   state();
   clearTimeout(timer);
   timer = setTimeout(check, 250);
 });
 ed.addEventListener("scroll", () => { gutter.scrollTop = ed.scrollTop; });
-for (const ev of ["keyup", "click", "focus"]) ed.addEventListener(ev, render);
+// A click in the code, or the cursor moved, goes back to the word it is in.
+for (const type of ["keyup", "click", "focus"]) {
+  ed.addEventListener(type, ev => {
+    if (pick && (ev.type === "click" || (ev.type === "keyup" && ed.selectionStart !== pick.caret))) pick = null;
+    render();
+  });
+}
 ed.addEventListener("keydown", ev => {
   if (ev.key === "Tab" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     ev.preventDefault();

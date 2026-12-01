@@ -741,6 +741,12 @@ fn pattern_at(name: &str) -> Option<usize> {
 
 /// A name's namespace and its last part, `io.file` and `read`: a pattern's
 /// dots are its own, so `logs./log.(.+)/` is `logs` and `/log.(.+)/`.
+/// A word's namespace, by its path, `math` of `math.sq`, empty for the
+/// root.
+pub fn namespace_of(name: &str) -> &str {
+    split_path(name).0
+}
+
 fn split_path(name: &str) -> (&str, &str) {
     match pattern_at(name) {
         Some(0) => ("", name),
@@ -2307,6 +2313,30 @@ impl Stage {
         }
         let path: Rc<str> = format!("{ns}.{name}").into();
         (self.words.contains_key(&path) || self.pending.contains(&path)).then_some(path)
+    }
+
+    /// Each namespace given an import or an export, by its path, the
+    /// root's empty, with the paths each names, for the views.
+    #[allow(clippy::type_complexity)]
+    pub fn listed(&self) -> Vec<(Rc<str>, Option<Rc<[Rc<str>]>>, Option<Rc<[Rc<str>]>>)> {
+        let mut spaces: Vec<Rc<str>> = self
+            .imports
+            .keys()
+            .chain(self.exports.keys())
+            .cloned()
+            .collect();
+        spaces.sort();
+        spaces.dedup();
+        spaces
+            .into_iter()
+            .map(|ns| {
+                let (i, e) = (
+                    self.imports.get(&ns).cloned(),
+                    self.exports.get(&ns).cloned(),
+                );
+                (ns, i, e)
+            })
+            .collect()
     }
 
     /// What a namespace's import makes of a bare name: a path whose last
@@ -6219,7 +6249,7 @@ impl Stage {
             ins.iter()
                 .all(|&t| !self.types.is_pattern(t) && !self.types.compile_time_only(t))
         });
-        let viewed = !self.core && self.views.is_some();
+        let viewed = self.views.is_some();
         if viewed {
             let steps = typed.then(|| vec![(c.at, c.sig.as_ref().expect("typed").ins.clone())]);
             let (at, end) = (c.at, self.pos);

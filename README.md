@@ -2,7 +2,7 @@
 
 March Forth is a modern derivative of Forth. 
 
-Borrowing from APL, Lisp and ML.
+Borrowing from FORTH, APL, Lisp/ML, and Prolog, and even a little from our turtle friend, Logo.
 
 ## Features
 

@@ -1391,7 +1391,10 @@ when and body are fields, written into the text on Enter, and `+ word`
 and `+ context` add a word or a clause of one. The words column is a
 tree of namespaces, the core folded at its foot; a namespace has a page
 of its imports, exports, words and namespaces, the first two fields in
-the form (VIEWS.md 8). Each request compiles the text in a fresh
+the form (VIEWS.md 8). Its words are listed by word, or by context,
+inputs first or conditions first (VIEWS.md 9): each clause is sent with
+its context, its inputs' types and its conditions, a value an input
+must equal and each test as written. Each request compiles the text in a fresh
 session; the core's views, `GET /core`, are made once, as the server
 starts (`src/serve.rs`, the page `src/serve.html`).
 

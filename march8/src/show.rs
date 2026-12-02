@@ -4,7 +4,7 @@ use crate::error::Pos;
 use crate::machine::Machine;
 use crate::prims::show_dec;
 use crate::read::{Tok, read};
-use crate::stage::View;
+use crate::stage::{Context, View};
 use crate::symbols::Symbols;
 use crate::types::{Base, SYMBOL, Term, Type, Types};
 
@@ -178,6 +178,10 @@ pub struct Steps {
     /// What it leaves, if that is known where it is defined: the stack
     /// after its last step, or what its last check says.
     pub leaves: Option<Vec<String>>,
+    /// Its context, if it has a signature: its inputs' types, and its
+    /// conditions, each value an input must equal and then each test as
+    /// written.
+    pub context: Option<Context>,
 }
 
 /// A clause's signature as written, `< string i64 i64 [ text lo hi | lo
@@ -218,6 +222,7 @@ pub fn steps(views: &[View], src: &str, types: &Types) -> Vec<Steps> {
                 end,
                 text,
                 steps: None,
+                context: context(v, &sig),
                 sig,
                 leaves: v.outs.as_deref().map(named),
             });
@@ -271,11 +276,20 @@ pub fn steps(views: &[View], src: &str, types: &Types) -> Vec<Steps> {
             end,
             text,
             steps: Some(steps),
+            context: context(v, &sig),
             sig,
             leaves,
         });
     }
     out
+}
+
+/// A clause's context: as the stage reads it, and its tests as written.
+fn context(v: &View, sig: &Option<Sig>) -> Option<Context> {
+    let mut c = v.context.clone()?;
+    c.conditions
+        .extend(sig.iter().flat_map(|s| s.guards.iter().cloned()));
+    Some(c)
 }
 
 /// A clause's signature, from its words as written.

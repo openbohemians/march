@@ -181,9 +181,16 @@ fn steps_json(c: &Steps) -> String {
     let leaves = c.leaves.as_ref().map_or("null".into(), |ls| {
         format!("[{}]", list(ls.iter().map(|t| quote(t))))
     });
+    let context = c.context.as_ref().map_or("null".into(), |x| {
+        format!(
+            "{{\"inputs\":[{}],\"conditions\":[{}]}}",
+            list(x.ins.iter().map(|t| quote(t))),
+            list(x.conditions.iter().map(|w| quote(w)))
+        )
+    });
     format!(
         "{{\"name\":{},\"at\":{},\"end\":{},\"text\":{},\"steps\":{steps},\
-         \"sig\":{sig},\"leaves\":{leaves}}}",
+         \"sig\":{sig},\"leaves\":{leaves},\"context\":{context}}}",
         quote(&c.name),
         at(c.at),
         at(c.end),

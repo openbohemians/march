@@ -198,6 +198,19 @@ fn serve_gives_the_views_as_json() {
     assert!(json.contains(
         "\"sig\":{\"inputs\":\"i64\",\"guards\":[\"[ num | num 0 gt ] ?\"]},\"leaves\":[\"int#\"]"
     ));
+    // And its context, what it is chosen by, for a namespace's words by
+    // context (doc/design/VIEWS.md 9): its inputs' types, and its
+    // conditions, a value an input must equal and each test as written.
+    assert!(
+        json.contains(
+            "\"context\":{\"inputs\":[\"i64\"],\"conditions\":[\"[ num | num 0 gt ] ?\"]}"
+        )
+    );
+    let json = march8::serve::views("step: < i64 Down' >. drop drop 2 ;\nfib: < 0 >. ;\n");
+    assert!(json.contains("\"context\":{\"inputs\":[\"i64\",\"sym\"],\"conditions\":[\"Down'\"]}"));
+    assert!(json.contains("\"context\":{\"inputs\":[\"int#\"],\"conditions\":[\"0\"]}"));
+    let json = march8::serve::views("greet: \"hi\" ;\n");
+    assert!(json.contains("\"context\":null"));
     let json = march8::serve::views("sq: < i64 >. [ dup ");
     assert!(json.contains("\"error\":{\"message\":\"1:14: `[` is never closed\",\"at\":[1,14]}"));
     // Each word's namespace, and each namespace's imports and exports, the

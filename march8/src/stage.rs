@@ -82,6 +82,21 @@ pub struct View {
     pub stops: Option<Pos>,
     /// What it leaves, if its last check says.
     pub outs: Option<Vec<Type>>,
+    /// Its context, if it has a signature.
+    pub context: Option<Context>,
+}
+
+/// A clause's context as the views show it, what it is chosen by
+/// (doc/design/VIEWS.md 9): its inputs and its conditions.
+#[derive(Clone, Debug)]
+pub struct Context {
+    /// Each input's type by name, the deepest first; a union of values,
+    /// `kind`, by its name.
+    pub ins: Vec<String>,
+    /// Its conditions, each as March writes it: each value an input must
+    /// equal, `0` or `Up'`; the views add its tests as written,
+    /// `positive?`.
+    pub conditions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -494,6 +509,21 @@ impl Sig {
     /// The context a clause is chosen by: its inputs and guards.
     fn context(&self) -> (&[Type], &[Guard]) {
         (&self.ins, &self.guards)
+    }
+    /// The context as the views show it: a value pattern a condition, its
+    /// input of the value's type; a union of values an input, by its name.
+    /// A test is left to the views, which have it as written.
+    fn shown(&self, types: &Types) -> Context {
+        let mut ins: Vec<String> = self.ins.iter().map(|&t| types.name(t)).collect();
+        let mut conditions = Vec::new();
+        for g in &self.guards {
+            match &g.test {
+                Test::Among(t) => ins[g.slot] = types.name(*t),
+                Test::Equals(j) => conditions.push(value_text(j, types)),
+                Test::Quote(_) => {}
+            }
+        }
+        Context { ins, conditions }
     }
     /// Whether input `k` is a value pattern.
     fn value(&self, k: usize) -> bool {
@@ -6311,6 +6341,7 @@ impl Stage {
                 fails: None,
                 stops: None,
                 outs: c.sig.as_ref().and_then(|s| s.outs.clone()),
+                context: c.sig.as_ref().map(|s| s.shown(&self.types)),
             };
             self.views.as_mut().expect("viewed").push(view);
             self.viewing = typed.then(|| c.body.as_ptr() as usize);

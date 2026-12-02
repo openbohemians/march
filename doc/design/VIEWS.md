@@ -214,7 +214,7 @@ words body (code)"):
   that can be undone there; what was not changed is left as written, its
   spacing and lines with it. In the body, Shift-Enter is a new line.
   Escape puts the fields back; one changed and not yet written is marked.
-- **The text stays the truth** until there is a store (section 8): the
+- **The text stays the truth** until there is a store (section 10): the
   form is a second way in, writing into the text, and the views follow
   it as they follow typing.
 - A when of one word ending in `?`, `negative?`, is written as it is;
@@ -297,17 +297,67 @@ will ultimately do is show words by context. As you said, it is just
 another view. But that view makes all the difference -- thinking in
 terms of context."
 
-## 9. Next
+## 9. Words by context
 
-1. Words by context (section 8).
-2. Where a name in a body resolves: the word's own namespace, an import,
+Decided 2026-12-01. A context is what a clause is chosen by: its inputs
+and its condition, both written in its first bracket, `sign: < i64
+positive? >.`. march8 already counts it so: a clause defined again with
+the same inputs and conditions replaces the one before. Thomas: "I
+figured context was input + condition. … I was about to say it could be
+like a tree < ... > at the top and condition under it. But then it
+occured to me it could be beneficial to see the grouping by condition
+first. So there are two kind of views there as well."
+
+Built 2026-12-01:
+
+- **A namespace's page lists its words three ways:** by word, the table
+  of section 8; by inputs; and by condition. The choice is kept.
+- **By inputs, each inputs is a heading,** `< i64 >`, and under it the
+  words with a clause for it, each a link to that clause; then each
+  condition, set in under it, with its words. A word with three contexts
+  is under three headings.
+- **By condition, each condition is a heading,** `positive?`, and under
+  it each inputs with its words, so the types sharing a condition are
+  together.
+- **A value an input must equal is a condition,** as march8 tests it:
+  `fib: < 0 >.` is `< int# >` and `0`, `step: < i64 Down' >.` is
+  `< i64 sym >` and `Down'`. A test is shown as written, `[ 2 mod zero ]
+  ?`; a union of values, `< kind >`, is an input, by its name.
+- **Several conditions nest in the order written,** as march7's contexts
+  nested by AND: `odd: < i64 positive? [ 2 mod zero ] ? >.` is under
+  `positive?`, under `[ 2 mod zero ] ?`.
+- **Last come the clauses with no condition** (by condition) and those
+  with no inputs or no signature, under `< >` (by inputs), as march7's
+  `< >` came last.
+- **Only the namespace's own words.** main's `< i64 >` doesn't list the
+  core's `+`; the core's page lists the core's words the same three ways.
+
+Thomas may change the inputs view once he has seen it.
+
+```
+## < i64 >                     ## positive?
+   sq  cube  sign                 ### < i64 >   sign
+   ### positive?                  ### < f64 >   sign
+       sign                    ## 0
+## < f64 >                        ### < int# >  fib
+   sq                          ## no condition
+   ### positive?                  ### < i64 >   sq  cube  sign
+       sign                       ### < f64 >   sq
+## < int# >
+   ### 0
+       fib
+```
+
+## 10. Next
+
+1. Where a name in a body resolves: the word's own namespace, an import,
    or the core.
-3. The steps inside a bracket applied where it is written, `[ … ] .`,
+2. The steps inside a bracket applied where it is written, `[ … ] .`,
    which most of `lower.march`'s bodies are.
-4. A clause with no signature viewed for inputs given, as it would be
+3. A clause with no signature viewed for inputs given, as it would be
    checked where applied.
-5. The store: words by the hash of their Low Stack, names as labels.
-6. More of a word in the form: the word edited as its table.
+4. The store: words by the hash of their Low Stack, names as labels.
+5. More of a word in the form: the word edited as its table.
 
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not
 committed, waits on this: it becomes a question of how a view shows a

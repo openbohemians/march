@@ -158,6 +158,22 @@ body.form .add-word { display: inline-block; }
 .list td { font: 13px var(--mono); }
 .list tbody tr { cursor: pointer; }
 .list tbody tr:hover td { color: var(--accent); }
+/* How a namespace's words are listed: each word, or by context. */
+.listing { display: flex; align-items: center; gap: 12px; margin: 18px 0 8px; }
+.listing h3 { margin: 0; }
+.switch { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.switch button {
+  font: 12px var(--ui); padding: 2px 9px; border: 0; background: transparent; color: var(--muted); cursor: pointer;
+}
+.switch button + button { border-left: 1px solid var(--line); }
+.switch button.on { background: var(--code); color: var(--fg); }
+/* Each context a heading, the words with a clause for it under it; a
+   context set in under another, ruled at its left. */
+.contexts > .context { margin: 0 0 12px; }
+.context .context { margin: 6px 0 0 6px; padding-left: 12px; border-left: 1px solid var(--rule); }
+.context-head { font: 700 13.5px/1.6 var(--mono); }
+.context .chips { min-height: 0; margin: 2px 0 0; }
+.chip.fails { color: var(--bad); }
 .hint.bad { color: var(--bad); }
 .note { font-size: 12px; white-space: nowrap; }
 .note.fails { color: var(--bad); }
@@ -254,6 +270,11 @@ let dirty = false;
 // which namespaces in the words column are open.
 let core = null, fileName = "", pick = null;
 const fold = new Map();
+// How a namespace's page lists its words: each word, or by context, a
+// context's inputs first or its conditions first (doc/design/VIEWS.md 9).
+const LISTINGS = [["word", "by word"], ["inputs", "by inputs"], ["condition", "by condition"]];
+let listing = (store && store.getItem("march8.listing")) || "word";
+if (!LISTINGS.some(([k]) => k === listing)) listing = "word";
 
 // Text, safe in HTML.
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -542,8 +563,11 @@ function spacePage(p) {
     }
   }
   const own = src.tables.filter(w => nsOf(w) === p.space);
-  h += `<h3>Words</h3>`;
-  if (own.length) {
+  h += `<div class="listing"><h3>Words</h3><span class="switch">`
+    + LISTINGS.map(([k, label]) => `<button data-listing="${k}"${k === listing ? ` class="on"` : ""}>${label}</button>`).join("")
+    + `</span></div>`;
+  if (!own.length) h += `<p class="quiet">None of its own.</p>`;
+  else if (listing === "word") {
     h += `<table class="list"><thead><tr><th>word</th><th>contexts</th><th>takes … leaves</th></tr></thead><tbody>`;
     for (const w of own) {
       // What its clauses share, or else the inputs each takes.
@@ -552,7 +576,7 @@ function spacePage(p) {
       h += `<tr ${p.core ? `data-core-word="${esc(w.name)}"` : `data-at="${w.ats[0]}"`}><td>${esc(shortName(w))}</td><td>${w.ats.length}</td><td>${esc(sig)}</td></tr>`;
     }
     h += `</tbody></table>`;
-  } else h += `<p class="quiet">None of its own.</p>`;
+  } else h += byContext(own, src, p.core);
   if (!p.core && panel === "form") h += `<p><button class="add" data-add="word" data-ns="${esc(p.space)}">+ word</button></p>`;
   // Its namespaces, one level down.
   const below = new Set();
@@ -569,6 +593,52 @@ function spacePage(p) {
   }
   return h;
 }
+
+// A namespace's words by context, what a clause is chosen by: its inputs
+// and its conditions (doc/design/VIEWS.md 9). Each context a heading, and
+// under it the words with a clause for it, each a link to that clause. By
+// inputs, a clause's conditions are set in under its inputs, in the order
+// written; by condition, its inputs under its conditions. A clause with no
+// signature has neither, and its words come last, under `< >`.
+function byContext(own, src, isCore) {
+  const names = new Map(own.map(w => [w.name, shortName(w)]));
+  // A clause defined again for the same context replaces the one before.
+  const clauses = new Map();
+  for (const k of src.steps) {
+    if (!names.has(k.name)) continue;
+    const x = k.context || { inputs: [], conditions: [] };
+    clauses.set(JSON.stringify([k.name, x.inputs, x.conditions]), { k, x });
+  }
+  const root = { items: [], kids: new Map() };
+  for (const { k, x } of clauses.values()) {
+    const ins = x.inputs.length ? `< ${x.inputs.join(" ")} >` : "< >";
+    const conds = x.conditions.length ? x.conditions : [NONE];
+    const path = listing === "inputs" ? [ins, ...x.conditions] : [...conds, ins];
+    let n = root;
+    for (const key of path) {
+      if (!n.kids.has(key)) n.kids.set(key, { items: [], kids: new Map() });
+      n = n.kids.get(key);
+    }
+    n.items.push(k);
+  }
+  const chip = k => {
+    const fails = k.steps && k.steps.some(s => s.mark === "fails");
+    const at = isCore ? `data-core-word="${esc(k.name)}"` : `data-at="${k.at}"`;
+    return `<span class="chip${fails ? " fails" : ""}" ${at}>${esc(names.get(k.name))}</span>`;
+  };
+  const last = key => key === "< >" || key === NONE;
+  const tree = n => {
+    let h = n.items.length ? `<div class="chips">${n.items.map(chip).join("")}</div>` : "";
+    const kids = [...n.kids].sort((a, b) => last(a[0]) - last(b[0]));
+    for (const [key, kid] of kids) {
+      const head = key === NONE ? `<span class="quiet">no condition</span>` : esc(key);
+      h += `<div class="context"><div class="context-head">${head}</div>${tree(kid)}</div>`;
+    }
+    return h;
+  };
+  return `<div class="contexts">${tree(root)}</div>`;
+}
+const NONE = "\u0000none";
 
 function listField(ns, field, items) {
   const v = items ? items.join(" ") : "";
@@ -1141,6 +1211,14 @@ function onPick(ev) {
 }
 viewsEl.addEventListener("click", onPick);
 wordsEl.addEventListener("click", onPick);
+// A namespace's words listed another way.
+viewsEl.addEventListener("click", ev => {
+  const b = ev.target.closest("[data-listing]");
+  if (!b) return;
+  listing = b.dataset.listing;
+  if (store) store.setItem("march8.listing", listing);
+  render();
+});
 const tabs = document.getElementById("tabs");
 function showPanel(p) {
   panel = p;

@@ -1383,20 +1383,21 @@ printf 'sign: < i64 [ num | num 0 gt ] ? >. drop 1 ;\nsign: < i64 >. drop 0 ;\n'
 
 `march8 serve FILE` serves a page at 127.0.0.1:8484 (`--port N` for
 another) for writing FILE with its views beside it (doc/design/VIEWS.md
-6): the words defined in a column on the left, and the stack of the
-clause the cursor is in drawn under its steps and its word's table,
-following the text as it is typed; Ctrl-S saves. `Views | Form`
-switches the middle to the form (VIEWS.md 7), where each clause's inputs,
-when and body are fields, written into the text on Enter, and `+ word`
-and `+ context` add a word or a clause of one. The words column is a
-tree of namespaces, the core folded at its foot; a namespace has a page
-of its imports, exports, words and namespaces, the first two fields in
-the form (VIEWS.md 8). Its words are listed by word, or by context,
-inputs first or conditions first (VIEWS.md 9): each clause is sent with
-its context, its inputs' types and its conditions, a value an input
-must equal and each test as written. Each request compiles the text in a fresh
-session; the core's views, `GET /core`, are made once, as the server
-starts (`src/serve.rs`, the page `src/serve.html`).
+6): the stack of the clause the cursor is in drawn under its steps and
+its word's table, following the text as it is typed; Ctrl-S saves.
+`Views | Form` switches the middle to the form (VIEWS.md 7), where each
+clause's inputs, when and body are fields, written into the text on
+Enter, and `+ word` and `+ context` add a word or a clause of one. On
+the left, a table of every clause, the program's or the core's
+(`main | core`): its word, its condition, what it takes and what it
+leaves, by any of the four (VIEWS.md 9); each clause is sent with its
+context, its inputs' types and its conditions, a value an input must
+equal and each test as written; `Hide code` gives the table the code's
+room. A namespace has a page of its imports, exports, words and
+namespaces, the first two fields in the form (VIEWS.md 8). Each request
+compiles the text in a fresh session; the core's views, `GET /core`, are
+made once, as the server starts (`src/serve.rs`, the page
+`src/serve.html`).
 
 ## Errors
 

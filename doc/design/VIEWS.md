@@ -308,45 +308,66 @@ like a tree < ... > at the top and condition under it. But then it
 occured to me it could be beneficial to see the grouping by condition
 first. So there are two kind of views there as well."
 
-Built 2026-12-01:
+Built first, 2026-12-01, as a tree on a namespace's page: each inputs a
+heading with its words under it and each condition set in under that,
+or each condition a heading with its inputs under it (commit c89cff7).
+Thomas, having seen it, 2026-12-02: "You need some assistance with UI.
+It's pretty rough. Let's start by keeping it simple -- a table view.
+columns: word, context, takes, leaves. Then "by <what>" reorders the
+columns accordingly. we will do the tree view, once the table view is
+working." And: "the word list … becomes redundant when we have the word
+list in the table."
 
-- **A namespace's page lists its words three ways:** by word, the table
-  of section 8; by inputs; and by condition. The choice is kept.
-- **By inputs, each inputs is a heading,** `< i64 >`, and under it the
-  words with a clause for it, each a link to that clause; then each
-  condition, set in under it, with its words. A word with three contexts
-  is under three headings.
-- **By condition, each condition is a heading,** `positive?`, and under
-  it each inputs with its words, so the types sharing a condition are
-  together.
-- **A value an input must equal is a condition,** as march8 tests it:
-  `fib: < 0 >.` is `< int# >` and `0`, `step: < i64 Down' >.` is
-  `< i64 sym >` and `Down'`. A test is shown as written, `[ 2 mod zero ]
-  ?`; a union of values, `< kind >`, is an input, by its name.
-- **Several conditions nest in the order written,** as march7's contexts
-  nested by AND: `odd: < i64 positive? [ 2 mod zero ] ? >.` is under
-  `positive?`, under `[ 2 mod zero ] ?`.
-- **Last come the clauses with no condition** (by condition) and those
-  with no inputs or no signature, under `< >` (by inputs), as march7's
-  `< >` came last.
-- **Only the namespace's own words.** main's `< i64 >` doesn't list the
-  core's `+`; the core's page lists the core's words the same three ways.
+Built 2026-12-02, in place of the tree:
 
-Thomas may change the inputs view once he has seen it.
+- **The words column is a table,** a row for each clause: its word, its
+  context, what it takes, what it leaves. The table takes the words
+  column's place, wider; the word's page stays in the middle and the
+  code on the right. Thomas: "Then the mid-pane can have various views:
+  stack, table, maybe even an ast view we can add."
+- **The context column is the condition only,** `positive?` (Thomas's
+  choice); takes is the inputs, `i64`, so the two together are the
+  whole context. A value an input must equal is a condition, as march8
+  tests it: `fib: < 0 >.` takes `int#` with the condition `0`,
+  `step: < i64 Down' >.` takes `i64 sym` with `Down'`. A test is shown
+  as written, `[ 2 mod zero ] ?`; several are written one after
+  another; a union of values, `< kind >`, is an input, by its name.
+- **"by word", "by context", "by takes", "by leaves"** puts that column
+  first and groups the rows by it: the groups in the order first
+  defined, blank last, the rows of each as defined, its value written
+  once, a rule above each group. The choice is kept.
+- **Takes or leaves nothing reads "none";** blank is not known where
+  the clause is defined, as for a clause with no signature, which is
+  checked where it is applied.
+- **"main | core" chooses whose words,** the program's or the core's,
+  and shows that namespace's page in the middle. A row of the program
+  puts the cursor on its clause, and the row the cursor is in is
+  marked; a row of the core shows that core word. A word's path is its
+  name, `math.sq`, and the namespaces are reached by the path above a
+  word's name. A clause whose check fails is red.
+- **A namespace's page lists its words by word,** as in section 8.
+- **"Hide code" hides the code,** so the table has room (Thomas,
+  2026-12-02: "We should make a toggle for hiding the source code, so the
+  table then has room to stretch out"). The table and the word's page
+  share the width, the table the more; a row still moves the cursor, and
+  shown again, the code scrolls to it. The choice is kept.
 
 ```
-## < i64 >                     ## positive?
-   sq  cube  sign                 ### < i64 >   sign
-   ### positive?                  ### < f64 >   sign
-       sign                    ## 0
-## < f64 >                        ### < int# >  fib
-   sq                          ## no condition
-   ### positive?                  ### < i64 >   sq  cube  sign
-       sign                       ### < f64 >   sq
-## < int# >
-   ### 0
-       fib
+by context:
+
+context            word   takes     leaves
+positive?          sign   i64       int#
+                   sign   f64       int#
+0                  fib    int#
+1                  fib    int#
+Down'              step   i64 sym   int#
+[ 2 mod zero ] ?   even   i64       bool
+                   sq     i64       i64
+                   sq     f64       f64
+                   sign   i64       int#
 ```
+
+The tree comes back once the table works.
 
 ## 10. Next
 
@@ -358,6 +379,9 @@ Thomas may change the inputs view once he has seen it.
    checked where applied.
 4. The store: words by the hash of their Low Stack, names as labels.
 5. More of a word in the form: the word edited as its table.
+6. The middle as several views of the word, one at a time: its stack,
+   its table, and maybe its syntax tree (Thomas, 2026-12-02).
+7. The tree of contexts again, once the table works.
 
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not
 committed, waits on this: it becomes a question of how a view shows a

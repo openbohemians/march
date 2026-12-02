@@ -52,9 +52,13 @@ header button {
 header .tabs button { border: 0; border-radius: 0; padding: 2px 12px; }
 header .tabs button.on { background: var(--pick); color: var(--accent); font-weight: 600; }
 main {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  display: grid; grid-template-columns: minmax(18em, 0.9fr) minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr); min-height: 0;
 }
+/* The code hidden, the words table and the word's page share its room,
+   the table the more. */
+body.no-code .editor { display: none; }
+body.no-code main { grid-template-columns: minmax(18em, 1.3fr) minmax(0, 1fr); }
 /* Words, views, then the code on the right. */
 .editor { display: flex; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); order: 3; }
 .gutter, textarea { font: 13px/20px var(--mono); padding: 12px 0; margin: 0; }
@@ -158,22 +162,13 @@ body.form .add-word { display: inline-block; }
 .list td { font: 13px var(--mono); }
 .list tbody tr { cursor: pointer; }
 .list tbody tr:hover td { color: var(--accent); }
-/* How a namespace's words are listed: each word, or by context. */
-.listing { display: flex; align-items: center; gap: 12px; margin: 18px 0 8px; }
-.listing h3 { margin: 0; }
+/* A choice of two or more, as the words table's whose and by what. */
 .switch { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .switch button {
   font: 12px var(--ui); padding: 2px 9px; border: 0; background: transparent; color: var(--muted); cursor: pointer;
 }
 .switch button + button { border-left: 1px solid var(--line); }
 .switch button.on { background: var(--code); color: var(--fg); }
-/* Each context a heading, the words with a clause for it under it; a
-   context set in under another, ruled at its left. */
-.contexts > .context { margin: 0 0 12px; }
-.context .context { margin: 6px 0 0 6px; padding-left: 12px; border-left: 1px solid var(--rule); }
-.context-head { font: 700 13.5px/1.6 var(--mono); }
-.context .chips { min-height: 0; margin: 2px 0 0; }
-.chip.fails { color: var(--bad); }
 .hint.bad { color: var(--bad); }
 .note { font-size: 12px; white-space: nowrap; }
 .note.fails { color: var(--bad); }
@@ -198,36 +193,30 @@ body.form .add-word { display: inline-block; }
 .form-clause .family table { margin-left: 0; }
 .form-clause .family th, .form-clause .family td { border: 1px solid var(--rule); padding: 3px 10px; }
 .form-clause .family thead th { background: var(--code); }
-.words {
-  display: flex; flex-direction: column; overflow: auto; min-height: 0;
-  min-width: 9em; max-width: 16em; padding: 12px 8px 32px; border-right: 1px solid var(--line);
+/* The words: a table of every clause, the program's or the core's, one
+   column first and the rows grouped by it, a rule above each group. */
+.words { overflow: auto; min-height: 0; padding: 12px 10px 32px; border-right: 1px solid var(--line); }
+.words .head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; }
+.words .quiet { margin: 0; }
+.clauses { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.clauses col.word { width: 27%; }
+.clauses col.context { width: 31%; }
+.clauses col.takes { width: 23%; }
+.clauses col.leaves { width: 19%; }
+.clauses th {
+  font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; padding: 2px 8px;
+  border-bottom: 1px solid var(--rule);
 }
-/* Each word its full height: a flex item that hides its overflow would
-   otherwise shrink to fit the column, and the words overlap. */
-.words > * { flex: none; }
-.words h3 { margin: 0 8px 6px; }
-.words .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 8px 6px; }
-.words .head h3 { margin: 0; }
-.words .quiet { margin: 0 8px; }
-.words a {
-  font: 13px/20px var(--mono); padding: 0 8px; border-radius: 5px; color: var(--fg);
-  text-decoration: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.clauses td {
+  font: 13px/20px var(--mono); padding: 0 8px; white-space: pre; overflow: hidden;
+  text-overflow: ellipsis;
 }
-.words a:hover { color: var(--accent); }
-/* The tree: namespaces fold, each level set in. */
-.words a.w { padding-left: calc(8px + var(--d, 0) * 14px); }
-.words .ns {
-  display: flex; align-items: center; gap: 2px; padding-left: calc(var(--d, 0) * 14px); margin-top: 4px;
-  font: 600 13px/20px var(--mono);
-}
-.words .ns .space { flex: 1; padding: 0 4px; }
-.words .fold {
-  width: 16px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 11px;
-}
-.words .count { font: 11px var(--ui); color: var(--muted); margin-right: 6px; }
-.words .ns .add { padding: 0 6px; }
-.words .core-node { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
-.words a.here { background: var(--pick); color: var(--accent); }
+.clauses tbody tr { cursor: pointer; }
+.clauses tbody tr:hover td { color: var(--accent); }
+.clauses tr.first td { border-top: 1px solid var(--rule); }
+.clauses tr.fails td { color: var(--bad); }
+.clauses td.quiet { color: var(--muted); }
+.clauses tr.here td { background: var(--pick); color: var(--accent); }
 </style>
 </head>
 <body>
@@ -235,6 +224,7 @@ body.form .add-word { display: inline-block; }
   <span class="name">march8</span>
   <span class="path" id="path"></span>
   <span class="tabs" id="tabs"><button data-panel="views">Views</button><button data-panel="form">Form</button></span>
+  <button id="code" title="Show or hide the code, so the table has room">Hide code</button>
   <span class="state" id="state"></span>
   <button id="save" title="Ctrl-S">Save</button>
 </header>
@@ -265,16 +255,15 @@ let quiet = false;
 let adding = null, refocus = null;
 // Whether the text has changed since the last check began.
 let dirty = false;
-// The core's views, read once; the file's name; a namespace or a core word
-// shown in place of the word the cursor is in, until the cursor moves; and
-// which namespaces in the words column are open.
+// The core's views, read once; the file's name; and a namespace or a core
+// word shown in place of the word the cursor is in, until the cursor moves.
 let core = null, fileName = "", pick = null;
-const fold = new Map();
-// How a namespace's page lists its words: each word, or by context, a
-// context's inputs first or its conditions first (doc/design/VIEWS.md 9).
-const LISTINGS = [["word", "by word"], ["inputs", "by inputs"], ["condition", "by condition"]];
+// The words table's columns, the one it is by first (doc/design/VIEWS.md
+// 9); and whose words it lists, the program's, main, or the core's.
+const COLUMNS = ["word", "context", "takes", "leaves"];
 let listing = (store && store.getItem("march8.listing")) || "word";
-if (!LISTINGS.some(([k]) => k === listing)) listing = "word";
+if (!COLUMNS.includes(listing)) listing = "word";
+let scope = "main";
 
 // Text, safe in HTML.
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -443,77 +432,92 @@ function family(t, c, link = true) {
 
 // The words defined, in the order defined, the one the cursor is in marked.
 // The list is made again only when the words change, so it keeps its place.
-function words(t) {
-  const key = JSON.stringify([data.tables.map(w => w.name + " " + w.ats[0]), data.spaces.map(x => x.path), [...fold], !!core]);
+// The words table: a row for each clause, of the program or of the core,
+// its word, its condition, what it takes and what it leaves. "by …" puts
+// that column first and groups the rows by it, the groups in the order
+// first defined, blank last, the rows of each as defined. A row is a link
+// to its clause; the row of the clause the cursor is in is marked.
+function words(c) {
+  const isCore = scope === "core";
+  const src = isCore ? core : data;
+  const rows = src ? clauseRows(src, isCore) : [];
+  const key = JSON.stringify([scope, listing, !!src, rows]);
   if (key !== listed) {
     listed = key;
-    const user = build(data.tables.map(w => ({ ...w, short: shortName(w) })), data.spaces.map(x => x.path).filter(Boolean));
-    let h = `<div class="head"><h3>Words</h3><button class="add add-word" data-add="word" data-ns="" title="Add a word">+ word</button></div>`;
-    h += data.tables.length || data.spaces.length ? items(user, "u", 0) : `<p class="quiet">None yet.</p>`;
-    if (core) {
-      // The core: its own words, then its namespaces, `case`, `io`.
-      const open = isOpen("c:");
-      h += `<div class="ns core-node"><button class="fold" data-fold="c:">${open ? "▾" : "▸"}</button>`
-        + `<a class="space" data-item="cs:" data-space="" data-core="1">core</a><span class="count">${core.tables.length}</span></div>`;
-      if (open) h += items(build(core.tables.map(w => ({ ...w, short: shortName(w), ns: inCore(w.ns) })), []), "c", 1);
+    const cols = [listing, ...COLUMNS.filter(k => k !== listing)];
+    const choice = (attr, items, on) =>
+      `<span class="switch">` + items.map(([k, label]) => `<button data-${attr}="${k}"${k === on ? ` class="on"` : ""}>${label}</button>`).join("") + `</span>`;
+    let h = `<div class="head">`
+      + choice("scope", [["main", "main"], ["core", "core"]], scope)
+      + choice("listing", COLUMNS.map(k => [k, `by ${k}`]), listing)
+      + (isCore ? "" : `<button class="add add-word" data-add="word" data-ns="" title="Add a word">+ word</button>`)
+      + `</div>`;
+    if (!src) h += `<p class="quiet">Reading…</p>`;
+    else if (!rows.length) h += `<p class="quiet">None yet.</p>`;
+    else {
+      h += `<table class="clauses"><colgroup>${cols.map(k => `<col class="${k}">`).join("")}</colgroup>`
+        + `<thead><tr>${cols.map(k => `<th>${k}</th>`).join("")}</tr></thead><tbody>`;
+      for (const r of grouped(rows, listing)) {
+        const cls = [r.first ? "first" : "", r.fails ? "fails" : ""].filter(Boolean).join(" ");
+        const link = isCore ? `data-core-word="${esc(r.name)}" data-item="c:${esc(r.name)}"` : `data-at="${r.at}" data-item="u:${r.at}"`;
+        h += `<tr ${link}${cls ? ` class="${cls}"` : ""}>`;
+        for (const [i, k] of cols.entries()) {
+          const v = i === 0 && !r.first ? "" : r[k];
+          h += v === NOTHING ? `<td class="quiet">none</td>` : v ? `<td title="${esc(v)}">${esc(v)}</td>` : `<td></td>`;
+        }
+        h += `</tr>`;
+      }
+      h += `</tbody></table>`;
     }
     wordsEl.innerHTML = h;
   }
-  const here = pick ? (pick.word ? `c:${pick.word}` : `${pick.core ? "cs" : "us"}:${pick.space}`) : t ? `u:${t.name}` : null;
-  for (const a of wordsEl.querySelectorAll("[data-item]")) {
-    const on = a.dataset.item === here;
-    if (on !== a.classList.contains("here")) {
-      a.classList.toggle("here", on);
-      if (on) a.scrollIntoView({ block: "nearest" });
+  const here = isCore ? (pick && pick.word ? `c:${pick.word}` : null) : !pick && c ? `u:${c.at}` : null;
+  let first = true;
+  for (const tr of wordsEl.querySelectorAll("tr[data-item]")) {
+    const on = tr.dataset.item === here;
+    if (on !== tr.classList.contains("here")) {
+      tr.classList.toggle("here", on);
+      if (on && first) tr.scrollIntoView({ block: "nearest" });
     }
+    if (on) first = false;
   }
 }
+// What takes or leaves nothing shows; blank is not known where defined.
+const NOTHING = "\u0000";
 
-// A word's name without its namespace, `sq` of `math.sq`.
+// A row for each clause: one defined again for the same context replaces
+// the one before, in its place, as march8 replaces it.
+function clauseRows(src, isCore) {
+  const clauses = new Map();
+  for (const k of src.steps) {
+    const x = k.context;
+    clauses.set(JSON.stringify([k.name, x && x.inputs, x && x.conditions]), k);
+  }
+  return [...clauses.values()].map(k => ({
+    at: k.at,
+    name: k.name,
+    word: isCore ? k.name.replace(/^core\./, "") : k.name,
+    context: k.context ? k.context.conditions.join("  ") : "",
+    takes: k.context ? k.context.inputs.join(" ") || NOTHING : "",
+    leaves: k.leaves ? k.leaves.join(" ") || NOTHING : "",
+    fails: !!(k.steps && k.steps.some(s => s.mark === "fails")),
+  }));
+}
+
+// Rows grouped by a column: the groups in the order first defined, blank
+// last; each group's first row marked.
+function grouped(rows, col) {
+  const groups = new Map();
+  for (const r of rows) {
+    if (!groups.has(r[col])) groups.set(r[col], []);
+    groups.get(r[col]).push(r);
+  }
+  const keys = [...groups.keys()].sort((a, b) => (a === "") - (b === ""));
+  return keys.flatMap(k => groups.get(k).map((r, i) => ({ ...r, first: i === 0 })));
+}
+
 const shortName = w => (w.ns ? w.name.slice(w.ns.length + 1) : w.name);
 
-// Words as a tree of their namespaces: a node's words, as defined, and its
-// namespaces, as first met.
-function build(entries, spaces) {
-  const root = { words: [], kids: new Map(), path: "" };
-  const node = path => {
-    let n = root, p = "";
-    for (const part of path ? path.split(".") : []) {
-      p = p ? `${p}.${part}` : part;
-      if (!n.kids.has(part)) n.kids.set(part, { words: [], kids: new Map(), path: p });
-      n = n.kids.get(part);
-    }
-    return n;
-  };
-  for (const e of entries) node(e.ns).words.push(e);
-  for (const x of spaces) node(x);
-  return root;
-}
-
-// Whether a namespace in the column is open: the file's are, the core's not.
-const isOpen = k => (fold.has(k) ? fold.get(k) : k[0] === "u");
-
-function items(n, side, depth) {
-  let h = "";
-  for (const w of n.words) {
-    h += side === "u"
-      ? `<a class="w" style="--d:${depth}" data-item="u:${esc(w.name)}" data-at="${w.ats[0]}" title="${esc(w.head)}">${esc(w.short)}</a>`
-      : `<a class="w" style="--d:${depth}" data-item="c:${esc(w.name)}" data-core-word="${esc(w.name)}" title="${esc(w.head)}">${esc(w.short)}</a>`;
-  }
-  for (const [part, k] of n.kids) {
-    const f = `${side}:${k.path}`, open = isOpen(f);
-    const path = k.path;
-    h += `<div class="ns" style="--d:${depth}"><button class="fold" data-fold="${esc(f)}">${open ? "▾" : "▸"}</button>`
-      + `<a class="space" data-item="${side}s:${esc(path)}" data-space="${esc(path)}"${side === "c" ? ` data-core="1"` : ""}>${esc(part)}</a>`
-      + (side === "u" ? `<button class="add add-word" data-add="word" data-ns="${esc(path)}" title="Add a word to ${esc(path)}">+</button>` : "")
-      + `</div>`;
-    if (open) h += items(k, side, depth + 1);
-  }
-  return h;
-}
-
-// A namespace of the core by its path in the core, `io.stdin` of
-// `core.io.stdin`, the core's own words' empty.
 const inCore = ns => (ns === "core" ? "" : ns.startsWith("core.") ? ns.slice(5) : ns);
 
 // Where a word or namespace is: main, the program's own namespace, or the
@@ -563,11 +567,8 @@ function spacePage(p) {
     }
   }
   const own = src.tables.filter(w => nsOf(w) === p.space);
-  h += `<div class="listing"><h3>Words</h3><span class="switch">`
-    + LISTINGS.map(([k, label]) => `<button data-listing="${k}"${k === listing ? ` class="on"` : ""}>${label}</button>`).join("")
-    + `</span></div>`;
-  if (!own.length) h += `<p class="quiet">None of its own.</p>`;
-  else if (listing === "word") {
+  h += `<h3>Words</h3>`;
+  if (own.length) {
     h += `<table class="list"><thead><tr><th>word</th><th>contexts</th><th>takes … leaves</th></tr></thead><tbody>`;
     for (const w of own) {
       // What its clauses share, or else the inputs each takes.
@@ -576,7 +577,7 @@ function spacePage(p) {
       h += `<tr ${p.core ? `data-core-word="${esc(w.name)}"` : `data-at="${w.ats[0]}"`}><td>${esc(shortName(w))}</td><td>${w.ats.length}</td><td>${esc(sig)}</td></tr>`;
     }
     h += `</tbody></table>`;
-  } else h += byContext(own, src, p.core);
+  } else h += `<p class="quiet">None of its own.</p>`;
   if (!p.core && panel === "form") h += `<p><button class="add" data-add="word" data-ns="${esc(p.space)}">+ word</button></p>`;
   // Its namespaces, one level down.
   const below = new Set();
@@ -593,52 +594,6 @@ function spacePage(p) {
   }
   return h;
 }
-
-// A namespace's words by context, what a clause is chosen by: its inputs
-// and its conditions (doc/design/VIEWS.md 9). Each context a heading, and
-// under it the words with a clause for it, each a link to that clause. By
-// inputs, a clause's conditions are set in under its inputs, in the order
-// written; by condition, its inputs under its conditions. A clause with no
-// signature has neither, and its words come last, under `< >`.
-function byContext(own, src, isCore) {
-  const names = new Map(own.map(w => [w.name, shortName(w)]));
-  // A clause defined again for the same context replaces the one before.
-  const clauses = new Map();
-  for (const k of src.steps) {
-    if (!names.has(k.name)) continue;
-    const x = k.context || { inputs: [], conditions: [] };
-    clauses.set(JSON.stringify([k.name, x.inputs, x.conditions]), { k, x });
-  }
-  const root = { items: [], kids: new Map() };
-  for (const { k, x } of clauses.values()) {
-    const ins = x.inputs.length ? `< ${x.inputs.join(" ")} >` : "< >";
-    const conds = x.conditions.length ? x.conditions : [NONE];
-    const path = listing === "inputs" ? [ins, ...x.conditions] : [...conds, ins];
-    let n = root;
-    for (const key of path) {
-      if (!n.kids.has(key)) n.kids.set(key, { items: [], kids: new Map() });
-      n = n.kids.get(key);
-    }
-    n.items.push(k);
-  }
-  const chip = k => {
-    const fails = k.steps && k.steps.some(s => s.mark === "fails");
-    const at = isCore ? `data-core-word="${esc(k.name)}"` : `data-at="${k.at}"`;
-    return `<span class="chip${fails ? " fails" : ""}" ${at}>${esc(names.get(k.name))}</span>`;
-  };
-  const last = key => key === "< >" || key === NONE;
-  const tree = n => {
-    let h = n.items.length ? `<div class="chips">${n.items.map(chip).join("")}</div>` : "";
-    const kids = [...n.kids].sort((a, b) => last(a[0]) - last(b[0]));
-    for (const [key, kid] of kids) {
-      const head = key === NONE ? `<span class="quiet">no condition</span>` : esc(key);
-      h += `<div class="context"><div class="context-head">${head}</div>${tree(kid)}</div>`;
-    }
-    return h;
-  };
-  return `<div class="contexts">${tree(root)}</div>`;
-}
-const NONE = "\u0000none";
 
 function listField(ns, field, items) {
   const v = items ? items.join(" ") : "";
@@ -724,7 +679,7 @@ function render() {
       refocus = null;
     }
   }
-  words(t);
+  words(c);
   // When the cursor moves to another clause, its section into view; a page
   // picked, from its top.
   const key = pick ? JSON.stringify(pick) : c ? `${c.name} ${c.at}` : "";
@@ -1194,15 +1149,9 @@ wordsEl.addEventListener("click", onAdd);
 // A namespace or a core word shown, or a namespace in the column opened or
 // closed.
 function onPick(ev) {
-  const el = ev.target.closest("[data-space],[data-core-word],[data-fold]");
+  const el = ev.target.closest("[data-space],[data-core-word]");
   if (!el) return;
   ev.preventDefault();
-  if (el.dataset.fold !== undefined) {
-    fold.set(el.dataset.fold, !isOpen(el.dataset.fold));
-    listed = null;
-    render();
-    return;
-  }
   adding = null;
   pick = el.dataset.coreWord
     ? { word: el.dataset.coreWord, core: true, caret: ed.selectionStart }
@@ -1211,8 +1160,17 @@ function onPick(ev) {
 }
 viewsEl.addEventListener("click", onPick);
 wordsEl.addEventListener("click", onPick);
-// A namespace's words listed another way.
-viewsEl.addEventListener("click", ev => {
+// The words table: whose words, the program's or the core's, that
+// namespace's page shown beside it; and by which column.
+wordsEl.addEventListener("click", ev => {
+  const s = ev.target.closest("[data-scope]");
+  if (s) {
+    scope = s.dataset.scope;
+    adding = null;
+    pick = { space: "", core: scope === "core", caret: ed.selectionStart };
+    render();
+    return;
+  }
   const b = ev.target.closest("[data-listing]");
   if (!b) return;
   listing = b.dataset.listing;
@@ -1233,6 +1191,22 @@ tabs.addEventListener("click", ev => {
   if (b) showPanel(b.dataset.panel);
 });
 showPanel(panel);
+// The code shown or hidden, kept. Hidden, the cursor still moves where a
+// row or a step leads; shown again, the code scrolls to it.
+const codeButton = document.getElementById("code");
+function showCode(on) {
+  document.body.classList.toggle("no-code", !on);
+  codeButton.textContent = on ? "Hide code" : "Show code";
+  if (store) store.setItem("march8.code", on ? "shown" : "hidden");
+  if (on) {
+    const line = ed.value.slice(0, ed.selectionStart).split("\n").length;
+    const lh = parseFloat(getComputedStyle(ed).lineHeight) || 20;
+    ed.scrollTop = Math.max(0, (line - 1) * lh - ed.clientHeight / 3);
+    gutter.scrollTop = ed.scrollTop;
+  }
+}
+codeButton.addEventListener("click", () => showCode(document.body.classList.contains("no-code")));
+showCode(!store || store.getItem("march8.code") !== "hidden");
 wordsEl.addEventListener("click", follow);
 ed.addEventListener("input", () => {
   dirty = true;

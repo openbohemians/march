@@ -75,11 +75,21 @@ const USAGE: &str =
                               it as it is typed; --port N, 8484 if not given; a FILE
                               ending in `.store` is a store, saved only when it compiles
        march8 store add FILE STORE
-                              makes STORE, one file, from FILE: each clause's code with the
-                              names it applies replaced by what they find, its text and
-                              comment beside it; prints the store's identity
-       march8 store export STORE
-                              writes STORE out as text, its words in their order
+                              saves FILE into STORE, one file, made if it is not there: each
+                              clause's code with the names it applies replaced by what they
+                              find, its text and comment beside it; the saves before kept
+       march8 store export STORE [N]
+                              writes STORE out as text, its words in their order; as save N
+                              had it, if given
+       march8 store saves STORE
+                              lists STORE's saves, the last first: when, the identity of what
+                              each saved, and how many words it changed
+       march8 store changes STORE [FROM [TO]]
+                              what changed from save FROM to save TO, the last two if not
+                              given: words added, removed, renamed, their code or labels
+       march8 store restore STORE N
+                              saves STORE as save N had it, after its last: an undo that
+                              keeps everything
        march8 store lower STORE
                               writes the program STORE compiles: Low Stack read from its
                               code, each name put back from its hashes
@@ -109,18 +119,85 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.peek().map(String::as_str) == Some("store") {
         args.next();
         let rest: Vec<String> = args.collect();
-        let usage = "usage: march8 store add FILE STORE | export STORE | lower STORE | check FILE";
+        let usage = "usage: march8 store add FILE STORE | export STORE [N] | saves STORE | \
+                     changes STORE [FROM [TO]] | restore STORE N | lower STORE | check FILE";
         let hex = |id: [u8; 32]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let load = |p: &str| march8::store::Store::load(std::path::Path::new(p));
+        let number = |n: &str| -> Result<usize, Box<dyn std::error::Error>> {
+            n.parse()
+                .map_err(|_| format!("`{n}` is not a save's number").into())
+        };
         match rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
             ["add", file, store] => {
                 let src = std::fs::read_to_string(file)?;
-                let st = march8::store::build(&src)?;
-                st.save(std::path::Path::new(store))?;
-                println!("{} words, {}", st.words().len(), hex(st.identity()));
+                let st = march8::store::add(std::path::Path::new(store), &src)?;
+                let n = st.saves()?.len();
+                println!(
+                    "{} words, {}, save {n}",
+                    st.words().len(),
+                    hex(st.identity())
+                );
             }
-            ["export", store] => {
-                let st = march8::store::Store::load(std::path::Path::new(store))?;
-                print!("{}", st.export(true));
+            ["export", store] => print!("{}", load(store)?.export(true)),
+            ["export", store, n] => {
+                let st = load(store)?;
+                let saves = st.saves()?;
+                let save = march8::store::numbered(&saves, number(n)?)?;
+                print!("{}", st.at(save)?.export(true));
+            }
+            ["saves", store] => {
+                let st = load(store)?;
+                let saves = st.saves()?;
+                let core = march8::store::core_names()?;
+                for (i, save) in saves.iter().enumerate() {
+                    let root = st.root_of(save)?;
+                    let what = match saves.get(i + 1) {
+                        Some(before) => {
+                            let old = st.root_of(before)?;
+                            let changes = march8::store::changes(&old, &root, &st.objects, &core)?;
+                            march8::store::summary(&changes)
+                        }
+                        None => format!("{} words", march8::store::words_of(&root).len()),
+                    };
+                    let id = &hex(save.root)[..8];
+                    let when = march8::store::when(save.time);
+                    println!("{:>4}  {when:<20}  {id}  {what}", saves.len() - i);
+                }
+            }
+            ["changes", store, ref given @ ..] if given.len() <= 2 => {
+                let st = load(store)?;
+                let saves = st.saves()?;
+                let to = match given.get(1) {
+                    Some(n) => number(n)?,
+                    None => saves.len(),
+                };
+                let from = match given.first() {
+                    Some(n) => number(n)?,
+                    None => to.saturating_sub(1),
+                };
+                if from == 0 {
+                    return Err("the store has one save: nothing to compare it with".into());
+                }
+                let (a, b) = (
+                    march8::store::numbered(&saves, from)?,
+                    march8::store::numbered(&saves, to)?,
+                );
+                let core = march8::store::core_names()?;
+                let changes =
+                    march8::store::changes(&st.root_of(a)?, &st.root_of(b)?, &st.objects, &core)?;
+                println!(
+                    "save {from} to save {to}: {}",
+                    march8::store::summary(&changes)
+                );
+                print!("{}", march8::store::report(&changes));
+            }
+            ["restore", store, n] => {
+                let st = march8::store::restore(std::path::Path::new(store), number(n)?)?;
+                let count = st.saves()?.len();
+                println!(
+                    "save {n} saved again as save {count}, {}",
+                    hex(st.identity())
+                );
             }
             ["lower", store] => {
                 let st = march8::store::Store::load(std::path::Path::new(store))?;

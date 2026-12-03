@@ -143,7 +143,7 @@ fn hex(id: [u8; 32]) -> String {
 pub fn source(path: &str) -> String {
     let (text, id) = if is_store(path) && std::path::Path::new(path).exists() {
         match Store::load(std::path::Path::new(path)) {
-            Ok(st) => (st.export(true), quote(&hex(st.identity()))),
+            Ok(st) => (st.export(true), saved(&st)),
             Err(e) => {
                 let e = format!("not read: {e}");
                 return format!("{{\"path\":{},\"error\":{}}}", quote(path), quote(&e));
@@ -163,10 +163,11 @@ pub fn source(path: &str) -> String {
 }
 
 /// Saves the page's text, and answers as JSON whether it did. A file is
-/// written as it is. A store is made from the text and written over the
-/// old, only if the text compiles: the answer then has the store written
-/// out again, which the page shows, since the store keeps words and their
-/// order, not every blank line, and the store's new identity.
+/// written as it is. A store is made from the text, only if it compiles,
+/// and saved after the store's last save (STORE.md 13): the answer then has
+/// the store written out again, which the page shows, since the store
+/// keeps words and their order, not every blank line, its new identity and
+/// how many saves it has.
 pub fn save(path: &str, text: &str) -> String {
     let refused = |e: String| format!("{{\"saved\":false,\"error\":{}}}", quote(&e));
     if !is_store(path) {
@@ -175,19 +176,24 @@ pub fn save(path: &str, text: &str) -> String {
             Err(e) => refused(e.to_string()),
         };
     }
-    let made = std::panic::catch_unwind(|| store::build(text).map_err(|e| e.to_string()));
+    let made = std::panic::catch_unwind(|| {
+        store::add(std::path::Path::new(path), text).map_err(|e| e.to_string())
+    });
     match made {
-        Ok(Ok(st)) => match st.save(std::path::Path::new(path)) {
-            Ok(()) => format!(
-                "{{\"saved\":true,\"text\":{},\"store\":{}}}",
-                quote(&st.export(true)),
-                quote(&hex(st.identity()))
-            ),
-            Err(e) => refused(e.to_string()),
-        },
+        Ok(Ok(st)) => format!(
+            "{{\"saved\":true,\"text\":{},\"store\":{}}}",
+            quote(&st.export(true)),
+            saved(&st)
+        ),
         Ok(Err(e)) => refused(e),
         Err(_) => refused("march8 panicked: a bug in march8".into()),
     }
+}
+
+/// A store's identity and how many saves it has, as JSON.
+fn saved(st: &Store) -> String {
+    let n = st.saves().map_or(0, |s| s.len());
+    format!("{{\"id\":{},\"saves\":{n}}}", quote(&hex(st.identity())))
 }
 
 /// The views of source, as JSON: each clause's steps, each word's table,

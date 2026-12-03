@@ -2,8 +2,8 @@
 
 *Drafted 2026-12-02; its questions decided 2026-12-03 (section 8); the
 first step built 2026-12-03 (section 10), the second but for compiling
-only what changed (section 11), and the third with the whole store as
-one text (section 12).*
+only what changed (section 11), the third with the whole store as one
+text (section 12), and the fourth (section 13).*
 
 Thomas, 2026-12-02: "One thing we have to do is move away from just seeing
 one file -- unless our programs are going to be all one file? Was that the
@@ -240,7 +240,8 @@ namespace's interface is the hash of the entries it exports.
 3. **Built, with the whole store as one text** (section 12). `march8 serve
    STORE`: the table writes into the store, and the left table lists every
    namespace's words.
-4. Saves kept, undo across sessions, and what changed between two saves.
+4. **Built** (section 13). Saves kept, undo across sessions, and what
+   changed between two saves.
 5. Renaming and moving words, labels only, once views are made from Low
    Stack and its labels.
 
@@ -386,5 +387,69 @@ While building this, saving a file was found broken since 87c52f9
 (2026-12-02): a change to the page's fonts had taken the save route with
 it, and Ctrl-S failed silently. Restored.
 
-Next: step 4, saves kept, undo across sessions, and what changed between
-two saves.
+## 13. Saves, and what changed
+
+Built 2026-12-03:
+
+```
+march8 store add FILE STORE           saves FILE into STORE, after its last save
+march8 store saves STORE              the saves, the last first
+march8 store changes STORE [FROM [TO]]  what changed, the last two if not given
+march8 store restore STORE N          saves STORE as save N had it, again
+march8 store export STORE [N]         the text, as save N had it if given
+```
+
+- **A save is an object like any other,** kept by its hash: the root it
+  saved, the save before it, and when. The pack's root is the last save,
+  so every save before it, and every word as each had it, stays in the
+  file. Saving keeps all the store held before, so nothing an earlier save
+  reaches is lost; text that makes the root the last save made saves
+  nothing. A store packed before saves were kept loads as saved once, at
+  a time unknown.
+- **The page saves the same way,** and its status line says which save
+  it is: `store 6c14ab46, save 3`.
+- **Undo across sessions is `restore`:** save N's root saved again, after
+  the last, so the saves undone are kept too, and `changes` says what the
+  undo undid.
+- **What changed is merkle-champ's diff of two roots,** namespace by
+  namespace, each word read as what it means:
+  - `added`, `removed`;
+  - `renamed`: a word removed and one added with the same code, renamed
+    or moved, its code unchanged since names are labels;
+  - `code`: a word whose own clauses changed;
+  - `carried`: a word whose code changed only by what it applies, its
+    clauses the same with their names put back (section 4: a change
+    carries to what applies it);
+  - `labels`: its text, comment or names as written, and no code;
+  - `order`, `notes` (comments between words), `layout` (only blank
+    lines), and `core`.
+
+  A comment changed with code is said beside it. The words a change
+  carried to are listed together.
+
+`lower.march` with `pad` renamed `padded` everywhere, `upto` given
+another body of the same type, a comment reworded and a word added:
+
+```
+save 1 to save 2: 1 added, 1 renamed, 1 code, 54 carried
+  renamed  pad, now padded
+  added    twice
+  carried  split-at, and its comment
+  code     upto
+  carried  53 words, by what they apply:
+          applied barred-at before block-line closed-at closes-block cut-word
+          …
+```
+
+`upto` is applied, directly or not, by 54 of the 143 words; renaming
+`pad` changed no word's code. Three saves of it are 432 KB, one 292 KB.
+
+Not yet:
+
+- **Purging** old saves and what only they reach.
+- **Undo across sessions in the page:** the saves listed there, and one
+  restored from there.
+- **A save's message**, a line saying why, as a commit's.
+
+Next: step 5, renaming and moving words as labels only, once views are
+made from Low Stack and its labels.

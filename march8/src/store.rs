@@ -6,8 +6,9 @@
 //! reference was written as. So a word's identity covers everything beneath
 //! it, and names are labels: renaming one changes no code.
 //!
-//! The first step (STORE.md 9): a file into a store and back out, and a
-//! store kept in one file, a merkle-champ pack.
+//! A store is kept in one file, a merkle-champ pack whose root is its last
+//! save: each save the root it saved, the save before it, and when, so
+//! every version saved stays until purged (STORE.md 6, 13).
 
 use crate::error::Pos;
 use crate::read::{self, Tok, Token};
@@ -74,14 +75,139 @@ pub enum Item {
     Main,
 }
 
-/// A store as it is held: its root, and the objects its words' code is.
+/// A store as it is held: its root; the objects its words' code is, and
+/// every save's; and its last save, if it has been saved.
 #[derive(Clone)]
 pub struct Store {
     pub root: Namespace,
     pub objects: Objects,
+    pub head: Option<Identity>,
+}
+
+/// A save: the root it saved, the save before it, and when, in seconds
+/// since 1970, 0 for a store saved before saves were kept. Kept among the
+/// store's objects by its identity, as everything else is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Save {
+    pub id: Identity,
+    pub root: Identity,
+    pub previous: Option<Identity>,
+    pub time: u64,
+}
+
+const SAVE: &[u8] = b"march8/save/v1\n";
+
+fn save_bytes(root: Identity, previous: Option<Identity>, time: u64) -> Vec<u8> {
+    let mut b = SAVE.to_vec();
+    b.extend(root);
+    match previous {
+        Some(p) => {
+            b.push(1);
+            b.extend(p);
+        }
+        None => b.push(0),
+    }
+    b.extend(time.to_le_bytes());
+    b
+}
+
+impl Save {
+    /// The save whose identity is `id`, if it is one.
+    pub fn read(id: &Identity, objects: &Objects) -> Option<Save> {
+        let b = objects.get(id)?.strip_prefix(SAVE)?;
+        let root = b.get(..32)?.try_into().ok()?;
+        let (previous, rest) = match b.get(32)? {
+            0 => (None, b.get(33..)?),
+            1 => (Some(b.get(33..65)?.try_into().ok()?), b.get(65..)?),
+            _ => return None,
+        };
+        let time = u64::from_le_bytes(rest.try_into().ok()?);
+        Some(Save {
+            id: *id,
+            root,
+            previous,
+            time,
+        })
+    }
+}
+
+/// Seconds since 1970, now.
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A time in seconds since 1970 as a date and time in UTC,
+/// `2026-12-03 07:41 UTC`, or `unknown` for 0.
+pub fn when(time: u64) -> String {
+    if time == 0 {
+        return "unknown".into();
+    }
+    // Days to a civil date (Howard Hinnant's algorithm).
+    let days = (time / 86400) as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let secs = time % 86400;
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        secs / 3600,
+        secs % 3600 / 60
+    )
 }
 
 impl Store {
+    /// A save of the store as it is now, after its last, at `time`; none
+    /// if its last saved the same root.
+    pub fn record(&mut self, time: u64) {
+        let root = self.root.save(&mut self.objects);
+        let last = self.head.and_then(|h| Save::read(&h, &self.objects));
+        if last.is_some_and(|l| l.root == root) {
+            return;
+        }
+        self.head = Some(self.objects.insert(save_bytes(root, self.head, time)));
+    }
+
+    /// Its saves, the last first.
+    pub fn saves(&self) -> Result<Vec<Save>> {
+        let mut out = Vec::new();
+        let mut at = self.head;
+        while let Some(id) = at {
+            let save = Save::read(&id, &self.objects).ok_or("a save missing from the store")?;
+            at = save.previous;
+            out.push(save);
+        }
+        Ok(out)
+    }
+
+    /// The root a save saved.
+    pub fn root_of(&self, save: &Save) -> Result<Namespace> {
+        Ok(Namespace::load(&save.root, &self.objects).map_err(|e| format!("{e:?}"))?)
+    }
+
+    /// The store as a save had it, its saves up to that one.
+    pub fn at(&self, save: &Save) -> Result<Store> {
+        Ok(Store {
+            root: self.root_of(save)?,
+            objects: self.objects.clone(),
+            head: Some(save.id),
+        })
+    }
+
+    /// This store carrying on another's saves, after them, and keeping
+    /// everything they reach.
+    pub fn after(mut self, old: Store) -> Store {
+        self.objects.extend(old.objects);
+        self.head = old.head;
+        self
+    }
+
     pub fn identity(&self) -> Identity {
         self.root.identity()
     }
@@ -105,45 +231,40 @@ impl Store {
 
     /// The words of the store, each by its path.
     pub fn words(&self) -> Vec<(String, &Word)> {
-        fn walk<'a>(map: &'a Namespace, at: &str, out: &mut Vec<(String, &'a Word)>) {
-            for (k, e) in map.iter() {
-                let path = if at.is_empty() {
-                    k.clone()
-                } else {
-                    format!("{at}.{k}")
-                };
-                match e {
-                    Entry::Word(w) => out.push((path, w)),
-                    Entry::Space(m) => walk(m, &path, out),
-                    _ => {}
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(&self.root, "", &mut out);
-        out
+        words_of(&self.root)
     }
 
-    /// The store as one merkle-champ pack of everything its root reaches.
+    /// The store as one merkle-champ pack of everything it holds, its root
+    /// its last save, or its root namespace if it has not been saved.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let mut objects = self.objects.clone();
         let root = self.root.save(&mut objects);
-        Ok(pack::encode(&[root], &objects).map_err(|e| e.to_string())?)
+        let top = self.head.unwrap_or(root);
+        Ok(pack::encode(&[top], &objects).map_err(|e| e.to_string())?)
     }
 
+    /// A store from its pack. One packed before saves were kept, its root
+    /// a namespace, is taken as saved once, at a time unknown.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let pack = pack::decode(bytes).map_err(|e| e.to_string())?;
-        let root = *pack.roots.first().ok_or("a store with no root")?;
-        let map = Namespace::load(&root, &pack.objects).map_err(|e| format!("{e:?}"))?;
+        let top = *pack.roots.first().ok_or("a store with no root")?;
+        let mut objects = pack.objects;
+        let (root, head) = match Save::read(&top, &objects) {
+            Some(save) => (save.root, Some(top)),
+            None => (top, Some(objects.insert(save_bytes(top, None, 0)))),
+        };
+        let map = Namespace::load(&root, &objects).map_err(|e| format!("{e:?}"))?;
         Ok(Store {
             root: map,
-            objects: pack.objects,
+            objects,
+            head,
         })
     }
 
-    /// The store kept in one file, written beside it and renamed over it,
-    /// so a failure leaves the old one whole.
-    pub fn save(&self, path: &std::path::Path) -> Result<()> {
+    /// The store saved, after its last save, and kept in one file, written
+    /// beside it and renamed over it, so a failure leaves the old one whole.
+    pub fn save(&mut self, path: &std::path::Path) -> Result<()> {
+        self.record(now());
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, self.to_bytes()?)?;
         std::fs::rename(&tmp, path)?;
@@ -201,6 +322,59 @@ impl Store {
         }
         out
     }
+}
+
+/// The words of a namespace and those below it, each by its path.
+pub fn words_of(root: &Namespace) -> Vec<(String, &Word)> {
+    fn walk<'a>(map: &'a Namespace, at: &str, out: &mut Vec<(String, &'a Word)>) {
+        for (k, e) in map.iter() {
+            let path = if at.is_empty() {
+                k.clone()
+            } else {
+                format!("{at}.{k}")
+            };
+            match e {
+                Entry::Word(w) => out.push((path, w)),
+                Entry::Space(m) => walk(m, &path, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "", &mut out);
+    out
+}
+
+/// A program read into the store at `path`, as `store add` and the page's
+/// saving do: made from `src`, carrying on the saves of the store there,
+/// if there is one, and saved. Nothing an earlier save reaches is lost.
+pub fn add(path: &std::path::Path, src: &str) -> Result<Store> {
+    let mut st = build(src)?;
+    if path.exists() {
+        st = st.after(Store::load(path)?);
+    }
+    st.save(path)?;
+    Ok(st)
+}
+
+/// The store at `path` as save `n` had it, counted from the first, saved
+/// again after its last: an undo that keeps everything.
+pub fn restore(path: &std::path::Path, n: usize) -> Result<Store> {
+    let mut st = Store::load(path)?;
+    let saves = st.saves()?;
+    let save = numbered(&saves, n)?;
+    st.root = st.root_of(save)?;
+    st.save(path)?;
+    Ok(st)
+}
+
+/// Save `n` of a store's saves, the last first, counted from the first.
+pub fn numbered(saves: &[Save], n: usize) -> Result<&Save> {
+    let count = saves.len();
+    if n == 0 || n > count {
+        return Err(format!("no save {n}: the store has saves 1 to {count}").into());
+    }
+    Ok(&saves[count - n])
 }
 
 fn commented(text: &str, out: &mut String) {
@@ -546,7 +720,14 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
     starts.sort_by_key(|&(p, _)| (p.line, p.col));
     let order = order(&lines, &starts, main_at, &covered, &taken, &words);
     root.insert(ORDER.into(), Entry::Order(order));
-    Ok((Store { root, objects }, core_names))
+    Ok((
+        Store {
+            root,
+            objects,
+            head: None,
+        },
+        core_names,
+    ))
 }
 
 /// Whether one of a word's clauses applies the word at `i`.
@@ -955,15 +1136,15 @@ impl Names {
         if store.root.get(&key) != core.root.get(&key) {
             return Err("the store was made with another core than this march8's".into());
         }
-        Ok(Names::with(store, core_names))
+        Ok(Names::with(&store.root, core_names))
     }
 
-    fn with(store: &Store, core_names: HashMap<Identity, String>) -> Names {
+    fn with(root: &Namespace, core_names: HashMap<Identity, String>) -> Names {
         let mut n = Names {
             path: HashMap::new(),
             id: HashMap::new(),
         };
-        let words = store.words().into_iter().map(|(p, w)| (w.code, p));
+        let words = words_of(root).into_iter().map(|(p, w)| (w.code, p));
         for (id, p) in core_names.into_iter().chain(words) {
             n.id.insert(p.clone(), id);
             n.path.insert(id, p);
@@ -974,19 +1155,15 @@ impl Names {
     /// A clause's code, each reference put back as the path of the word
     /// its first identity names; and each reference's items with `^k`
     /// made the identity of its group's member k, and its label.
-    fn code(&self, store: &Store, word: &str, w: &Word, c: &Clause) -> Result<Code> {
-        let bytes = store
-            .objects
-            .get(&c.code)
-            .ok_or("a clause's code missing")?;
+    fn code(&self, objects: &Objects, word: &str, w: &Word, c: &Clause) -> Result<Code> {
+        let bytes = objects.get(&c.code).ok_or("a clause's code missing")?;
         let code = std::str::from_utf8(
             bytes
                 .strip_prefix(b"march8/clause/v1\n".as_slice())
                 .ok_or("not a clause's code")?,
         )?;
         // A member of a group: the group, so `^k` names its member k.
-        let group = store
-            .objects
+        let group = objects
             .get(&w.code)
             .and_then(|b| b.strip_prefix(b"march8/member/v1\n".as_slice()))
             .and_then(|b| b.get(..32))
@@ -1110,7 +1287,7 @@ pub fn program(store: &Store, names: &Names) -> Result<(String, String)> {
     let (mut defs, mut main) = (String::new(), String::new());
     for (path, w) in in_order(store) {
         for c in &w.clauses {
-            let code = names.code(store, &path, w, c)?.text;
+            let code = names.code(&store.objects, &path, w, c)?.text;
             if path == MAIN {
                 main.push_str(&code);
                 main.push('\n');
@@ -1131,7 +1308,7 @@ pub fn program(store: &Store, names: &Names) -> Result<(String, String)> {
 fn pinned(s: &Session, store: &Store, names: &Names) -> Result<()> {
     for (path, w) in store.words() {
         for c in &w.clauses {
-            for (items, label, put) in names.code(store, &path, w, c)?.refs {
+            for (items, label, put) in names.code(&store.objects, &path, w, c)?.refs {
                 let pins: Vec<String> = match items[0].starts_with('?') {
                     true => Vec::new(),
                     false => items,
@@ -1178,6 +1355,322 @@ pub fn run(s: &mut Session, store: &Store) -> Result<()> {
     r
 }
 
+// ---------------------------------------------------------------- changes
+
+/// The core's words by their identities, which code names them by.
+pub fn core_names() -> Result<HashMap<Identity, String>> {
+    Ok(build_named("")?.1)
+}
+
+/// What changed from one root to another (STORE.md 13).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Added(String),
+    Removed(String),
+    /// A word at another path, its code the same: renamed or moved.
+    Renamed(String, String),
+    /// A word whose own clauses changed, and its comment, if that did.
+    Code(String, Vec<&'static str>),
+    /// A word whose code changed only by what it applies: the change
+    /// carried to it. And its comment, if that changed.
+    Carried(String, Vec<&'static str>),
+    /// A word whose labels changed and not its code: which.
+    Labels(String, Vec<&'static str>),
+    /// The order of the words.
+    Order,
+    /// The comments standing between words.
+    Notes,
+    /// Only the blank lines between words.
+    Layout,
+    /// The core it was made with.
+    Core,
+}
+
+impl std::fmt::Display for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Change::Added(p) => write!(f, "added    {p}"),
+            Change::Removed(p) => write!(f, "removed  {p}"),
+            Change::Renamed(a, b) => write!(f, "renamed  {a}, now {b}"),
+            Change::Code(p, what) => write!(f, "code     {p}{}", also(what)),
+            Change::Carried(p, what) => write!(f, "carried  {p}{}", also(what)),
+            Change::Labels(p, what) => write!(f, "labels   {p}: {}", labels(what)),
+            Change::Order => write!(f, "order    the words in another order"),
+            Change::Notes => write!(f, "notes    the comments between words"),
+            Change::Layout => write!(f, "layout   the blank lines between words"),
+            Change::Core => write!(f, "core     made with another core"),
+        }
+    }
+}
+
+fn labels(what: &[&str]) -> String {
+    let said: Vec<&str> = what
+        .iter()
+        .map(|w| match *w {
+            "text" => "its text",
+            "comment" => "its comment",
+            _ => "the names it applies, as written",
+        })
+        .collect();
+    said.join(", ")
+}
+
+fn also(what: &[&str]) -> String {
+    if what.is_empty() {
+        String::new()
+    } else {
+        format!(", and {}", labels(what))
+    }
+}
+
+/// The changes as lines, the words a change carried to gathered on lines
+/// of their own, as there may be many.
+pub fn report(changes: &[Change]) -> String {
+    let mut out = String::new();
+    let mut carried = Vec::new();
+    for c in changes {
+        match c {
+            Change::Carried(p, what) if what.is_empty() => carried.push(p.as_str()),
+            _ => out.push_str(&format!("  {c}\n")),
+        }
+    }
+    if !carried.is_empty() {
+        let n = carried.len();
+        let words = if n == 1 { "word" } else { "words" };
+        out.push_str(&format!("  carried  {n} {words}, by what they apply:\n"));
+        let mut line = String::from("          ");
+        for p in carried {
+            if line.len() + p.len() > 78 {
+                out.push_str(line.trim_end());
+                out.push('\n');
+                line = String::from("          ");
+            }
+            line.push_str(p);
+            line.push(' ');
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// How many changes of each kind, in a line: `1 added, 2 code, 3 carried`.
+pub fn summary(changes: &[Change]) -> String {
+    const KINDS: [&str; 10] = [
+        "added", "removed", "renamed", "code", "carried", "labels", "order", "notes", "layout",
+        "core",
+    ];
+    let mut counts = [0; 10];
+    for c in changes {
+        counts[match c {
+            Change::Added(_) => 0,
+            Change::Removed(_) => 1,
+            Change::Renamed(..) => 2,
+            Change::Code(..) => 3,
+            Change::Carried(..) => 4,
+            Change::Labels(..) => 5,
+            Change::Order => 6,
+            Change::Notes => 7,
+            Change::Layout => 8,
+            Change::Core => 9,
+        }] += 1;
+    }
+    let parts: Vec<String> = counts
+        .iter()
+        .zip(KINDS)
+        .filter(|(n, _)| **n > 0)
+        .map(|(n, k)| {
+            if *n == 1 && KINDS[6..].contains(&k) {
+                k.to_string()
+            } else {
+                format!("{n} {k}")
+            }
+        })
+        .collect();
+    if parts.is_empty() {
+        "no change".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// What changed from the root `old` to the root `new`, both reached from
+/// `objects`: merkle-champ's diff of the two, namespace by namespace, each
+/// word added, removed or changed read as what it means. A word removed
+/// and one added with the same code were renamed or moved; a word whose
+/// code changed and whose clauses, their names put back, did not, changed
+/// only by what it applies.
+pub fn changes(
+    old: &Namespace,
+    new: &Namespace,
+    objects: &Objects,
+    core: &HashMap<Identity, String>,
+) -> Result<Vec<Change>> {
+    type Words = Vec<(String, Word)>;
+    #[derive(Default)]
+    struct Found {
+        added: Words,
+        removed: Words,
+        changed: Vec<(String, Word, Word)>,
+        orders: Option<(Vec<Item>, Vec<Item>)>,
+        core: bool,
+    }
+    fn all(e: &Entry, path: String, out: &mut Words) {
+        match e {
+            Entry::Word(w) => out.push((path, w.clone())),
+            Entry::Space(m) => out.extend(
+                words_of(m)
+                    .into_iter()
+                    .map(|(p, w)| (format!("{path}.{p}"), w.clone())),
+            ),
+            _ => {}
+        }
+    }
+    fn walk(old: &Namespace, new: &Namespace, at: &str, found: &mut Found) {
+        let path = |k: &String| {
+            if at.is_empty() {
+                k.clone()
+            } else {
+                format!("{at}.{k}")
+            }
+        };
+        for change in old.diff(new) {
+            match change {
+                merkle_champ::Change::Added(k, e) => all(&e, path(&k), &mut found.added),
+                merkle_champ::Change::Removed(k, e) => all(&e, path(&k), &mut found.removed),
+                merkle_champ::Change::Changed(k, a, b) => match (a, b) {
+                    (Entry::Word(a), Entry::Word(b)) => found.changed.push((path(&k), a, b)),
+                    (Entry::Space(a), Entry::Space(b)) => walk(&a, &b, &path(&k), found),
+                    (Entry::Order(a), Entry::Order(b)) => found.orders = Some((a, b)),
+                    (Entry::Id(_), Entry::Id(_)) => found.core = true,
+                    (a, b) => {
+                        all(&a, path(&k), &mut found.removed);
+                        all(&b, path(&k), &mut found.added);
+                    }
+                },
+            }
+        }
+    }
+    let mut found = Found::default();
+    walk(old, new, "", &mut found);
+    found.removed.sort_by(|a, b| a.0.cmp(&b.0));
+    found.added.sort_by(|a, b| a.0.cmp(&b.0));
+    found.changed.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = Vec::new();
+
+    // Renamed or moved: removed and added with the same code.
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut added: Vec<Option<(String, Word)>> = found.added.into_iter().map(Some).collect();
+    for (p, w) in &found.removed {
+        let same = added
+            .iter_mut()
+            .find(|a| a.as_ref().is_some_and(|(_, b)| b.code == w.code));
+        match same.and_then(Option::take) {
+            Some((q, _)) => {
+                renamed.insert(p.clone(), q.clone());
+                out.push(Change::Renamed(p.clone(), q));
+            }
+            None => out.push(Change::Removed(p.clone())),
+        }
+    }
+    let added: Vec<String> = added.into_iter().flatten().map(|(p, _)| p).collect();
+    out.extend(added.iter().cloned().map(Change::Added));
+
+    // Changed: in its own clauses, only by what it applies, or in its
+    // labels alone. The old names put back as renamed, so a word applying
+    // one renamed reads the same.
+    let mut was = Names::with(old, core.clone());
+    for p in was.path.values_mut() {
+        if let Some(q) = renamed.get(p) {
+            *p = q.clone();
+        }
+    }
+    let now = Names::with(new, core.clone());
+    for (p, a, b) in &found.changed {
+        let mut what = Vec::new();
+        let (xs, ys) = (&a.clauses, &b.clauses);
+        let differs = |label: &str| -> bool {
+            match label {
+                "text" => xs.len() != ys.len() || xs.iter().zip(ys).any(|(x, y)| x.text != y.text),
+                "comment" => {
+                    xs.len() != ys.len() || xs.iter().zip(ys).any(|(x, y)| x.comment != y.comment)
+                }
+                _ => xs.len() != ys.len() || xs.iter().zip(ys).any(|(x, y)| x.refs != y.refs),
+            }
+        };
+        if a.code != b.code {
+            // Its text and the names it applies change with its code; its
+            // comment is its own.
+            if differs("comment") {
+                what.push("comment");
+            }
+            let put = |names: &Names, w: &Word| -> Option<Vec<String>> {
+                w.clauses
+                    .iter()
+                    .map(|c| names.code(objects, p, w, c).ok().map(|c| c.text))
+                    .collect()
+            };
+            let carried = put(&was, a).is_some_and(|x| Some(x) == put(&now, b));
+            out.push(if carried {
+                Change::Carried(p.clone(), what)
+            } else {
+                Change::Code(p.clone(), what)
+            });
+            continue;
+        }
+        for label in ["text", "comment", "names"] {
+            if differs(label) {
+                what.push(label);
+            }
+        }
+        out.push(Change::Labels(p.clone(), what));
+    }
+
+    // The order of the words, the comments between them, blank lines.
+    if let Some((a, b)) = &found.orders {
+        let words = |items: &[Item]| -> Vec<String> {
+            items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Word(p) => Some(p.clone()),
+                    Item::Main => Some(MAIN.to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let gone: HashSet<&String> = found.removed.iter().map(|(p, _)| p).collect();
+        let came: HashSet<&String> = added.iter().collect();
+        let before: Vec<String> = words(a)
+            .into_iter()
+            .filter_map(|p| match renamed.get(&p) {
+                Some(q) => Some(q.clone()),
+                None => (!gone.contains(&p)).then_some(p),
+            })
+            .collect();
+        let after: Vec<String> = words(b).into_iter().filter(|p| !came.contains(p)).collect();
+        if before != after {
+            out.push(Change::Order);
+        }
+        let notes = |items: &[Item]| -> Vec<Item> {
+            items
+                .iter()
+                .filter(|i| matches!(i, Item::Note(_)))
+                .cloned()
+                .collect()
+        };
+        if notes(a) != notes(b) {
+            out.push(Change::Notes);
+        }
+        if out.is_empty() && !found.core {
+            out.push(Change::Layout);
+        }
+    }
+    if found.core {
+        out.push(Change::Core);
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------- checking
 
 /// Each clause of a source, its code with each reference put back as the
@@ -1188,7 +1681,7 @@ pub fn run(s: &mut Session, store: &Store) -> Result<()> {
 /// count of clauses checked.
 pub fn verify(src: &str) -> Result<usize> {
     let (store, core_names) = build_named(src)?;
-    let names = Names::with(&store, core_names);
+    let names = Names::with(&store.root, core_names);
     let mut s = Session::new();
     s.compile(src)?;
     let symbols = Symbols::standard();
@@ -1211,7 +1704,7 @@ pub fn verify(src: &str) -> Result<usize> {
             .get(path.as_str())
             .ok_or(format!("no clauses of `{path}`"))?;
         for c in &w.clauses {
-            let back = names.code(&store, &path, w, c)?.text;
+            let back = names.code(&store.objects, &path, w, c)?.text;
             if !low.contains(&back) {
                 return Err(format!("`{path}`: {back}\n is none of\n {low:?}").into());
             }
@@ -1361,6 +1854,80 @@ mod tests {
             e.contains("`app.f` applies `go`, which finds other words"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn saves_are_kept_and_each_read_back() {
+        // STORE.md 13: each save its root, the save before it and when,
+        // and everything it reaches kept, in one pack.
+        let (a, b) = ("sq: dup * ;\n", "sq: dup * ;\nquad: sq sq ;\n");
+        let mut st = build(a).unwrap();
+        st.record(100);
+        let mut st = build(b).unwrap().after(st);
+        st.record(200);
+        st.record(300);
+        let st = Store::from_bytes(&st.to_bytes().unwrap()).unwrap();
+        let saves = st.saves().unwrap();
+        assert_eq!(
+            saves.iter().map(|s| s.time).collect::<Vec<_>>(),
+            [200, 100],
+            "the same root saved once"
+        );
+        assert_eq!(st.at(numbered(&saves, 1).unwrap()).unwrap().export(true), a);
+        assert_eq!(st.export(true), b);
+        assert_eq!(saves[0].previous, Some(saves[1].id));
+        assert!(numbered(&saves, 3).is_err());
+        assert_eq!(when(1_764_747_660), "2025-12-03 07:41 UTC");
+    }
+
+    #[test]
+    fn a_store_from_before_saves_loads_as_saved_once() {
+        let st = build("sq: dup * ;\n").unwrap();
+        let mut objects = st.objects.clone();
+        let root = st.root.save(&mut objects);
+        let old = Store::from_bytes(&pack::encode(&[root], &objects).unwrap()).unwrap();
+        let saves = old.saves().unwrap();
+        assert_eq!((saves.len(), saves[0].root, saves[0].time), (1, root, 0));
+        assert_eq!(when(0), "unknown");
+    }
+
+    #[test]
+    fn changes_say_what_they_mean() {
+        let core = core_names().unwrap();
+        let a = "sq: dup * ;\nquad: sq sq ;\n-- One.\none: 1 ;\ngone: 2 ;\n";
+        let between = |x: &str, y: &str| {
+            let (x, y) = (build(x).unwrap(), build(y).unwrap());
+            let mut objects = x.objects.clone();
+            objects.extend(y.objects.clone());
+            changes(&x.root, &y.root, &objects, &core).unwrap()
+        };
+        use Change::*;
+        // Renamed with its uses, a comment reworded, one word gone and
+        // another come: no code changed but where names are.
+        let b = "square: dup * ;\nquad: square square ;\n-- The one.\none: 1 ;\nnew: 3 ;\n";
+        assert_eq!(
+            between(a, b),
+            [
+                Removed("gone".into()),
+                Renamed("sq".into(), "square".into()),
+                Added("new".into()),
+                Labels("one".into(), vec!["comment"]),
+                Labels("quad".into(), vec!["text", "names"]),
+            ]
+        );
+        // A word's own code, and the change carried to what applies it.
+        let c = a.replace("sq: dup * ;", "sq: dup dup * * ;");
+        assert_eq!(
+            between(a, &c),
+            [Carried("quad".into(), vec![]), Code("sq".into(), vec![])]
+        );
+        // Words in another order; a comment between words; blank lines.
+        let d = "-- One.\none: 1 ;\nsq: dup * ;\nquad: sq sq ;\ngone: 2 ;\n";
+        assert_eq!(between(a, d), [Order]);
+        assert_eq!(between(a, &format!("{a}\n-- The end.\n")), [Notes]);
+        assert_eq!(between(a, &a.replace("quad", "\nquad")), [Layout]);
+        assert_eq!(summary(&between(a, &c)), "1 code, 1 carried");
+        assert_eq!(summary(&between(a, d)), "order");
     }
 
     #[test]

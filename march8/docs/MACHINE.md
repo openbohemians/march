@@ -1421,7 +1421,12 @@ each name put back from its hashes and checked to find exactly the words
 they pin, then `main` run; `march8 store lower STORE` writes that
 program. `march8 serve FILE.store` serves the page on a store (STORE.md
 12): the page given its text, and saving read back into the store, only
-if it compiles, the store's identity shown.
+if it compiles, the store's identity shown. Each save is kept, after the
+last (STORE.md 13): `march8 store saves STORE` lists them, `store changes
+STORE [FROM [TO]]` says what changed between two, words added, removed,
+renamed, their code changed or carried or their labels, `store restore
+STORE N` saves an old one again, and `store export STORE N` writes one
+out.
 
 ## Errors
 

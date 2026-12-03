@@ -341,14 +341,58 @@ fn serve_saves_a_file_and_a_store() {
     // Two blank lines kept as one: the store keeps words and their order.
     assert_eq!(
         json,
-        format!("{{\"saved\":true,\"text\":\"sq: dup * ;\\n\\n3 sq\\n\",\"store\":\"{id}\"}}")
+        format!(
+            "{{\"saved\":true,\"text\":\"sq: dup * ;\\n\\n3 sq\\n\",\"store\":{{\"id\":\"{id}\",\"saves\":1}}}}"
+        )
     );
-    assert!(march8::serve::source(store).contains(&format!("\"store\":\"{id}\"")));
+    assert!(
+        march8::serve::source(store)
+            .contains(&format!("\"store\":{{\"id\":\"{id}\",\"saves\":1}}"))
+    );
     // Text that does not compile leaves the store as it was.
     let json = march8::serve::save(store, "bad: < i64 >. \"a\" + ;\n");
     assert!(json.starts_with("{\"saved\":false,\"error\":"), "{json}");
     assert_eq!(
         march8::store::Store::load(&path).unwrap().identity(),
         st.identity()
+    );
+}
+
+#[test]
+fn a_store_keeps_its_saves() {
+    // `store add` saves after the last save; `saves` lists them, `changes`
+    // says what changed, `restore` saves an old one again, `export N`
+    // writes one out (doc/design/STORE.md 13).
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let store = dir.join("saves.store");
+    let _ = std::fs::remove_file(&store);
+    let (a, b) = (dir.join("saves-a.march"), dir.join("saves-b.march"));
+    std::fs::write(&a, "sq: dup * ;\nquad: sq sq ;\n").unwrap();
+    std::fs::write(&b, "sq: dup dup * * ;\nquad: sq sq ;\ntwice: dup + ;\n").unwrap();
+    let s = store.to_str().unwrap();
+    for f in [&a, &b] {
+        march8(&["store", "add", f.to_str().unwrap(), s], "");
+    }
+    assert!(march8(&["store", "restore", s, "1"], "").starts_with("save 1 saved again as save 3"));
+    let saves = march8(&["store", "saves", s], "");
+    let lines: Vec<&str> = saves.lines().collect();
+    assert_eq!(lines.len(), 3, "{saves}");
+    assert!(
+        lines[0].starts_with("   3  ") && lines[0].ends_with("1 removed, 1 code, 1 carried"),
+        "{saves}"
+    );
+    assert!(lines[1].ends_with("1 added, 1 code, 1 carried"), "{saves}");
+    assert!(lines[2].ends_with("2 words"), "{saves}");
+    assert_eq!(
+        march8(&["store", "changes", s, "1", "2"], ""),
+        "save 1 to save 2: 1 added, 1 code, 1 carried\n  added    twice\n  code     sq\n  carried  1 word, by what they apply:\n          quad\n"
+    );
+    assert_eq!(
+        march8(&["store", "export", s, "3"], ""),
+        std::fs::read_to_string(&a).unwrap()
+    );
+    assert_eq!(
+        march8(&["store", "export", s, "2"], ""),
+        std::fs::read_to_string(&b).unwrap()
     );
 }

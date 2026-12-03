@@ -532,6 +532,7 @@ file has them, they will want a place.
 5. A clause with no signature viewed for inputs given, as it would be
    checked where applied.
 6. The store: words by the hash of their Low Stack, names as labels.
+   Drafted in STORE.md (2026-12-02), its questions open.
 7. The tree of contexts again, once the table works.
 
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not

@@ -1,0 +1,240 @@
+# The store
+
+*Draft, 2026-12-02, for Thomas to look over. Nothing here is built.*
+
+Thomas, 2026-12-02: "One thing we have to do is move away from just seeing
+one file -- unless our programs are going to be all one file? Was that the
+plan?" It was not: the plan is a store, and one file is where march8 stands
+until there is one (VIEWS.md 2: "The text stays the truth until there is a
+store"). Then: "Draft the store design."
+
+## 1. What is decided already
+
+- **Low Stack is the code; the store keeps it** (VIEWS.md 2, 2026-11-30,
+  Thomas: "That sounds spot on"). A word is kept by the hash of its Low
+  Stack and a name is a label on that hash; merkle-champ is the store;
+  text goes in, the store is the truth, views come out.
+- **The dictionary and the global store are one** (2026-09-26): code and
+  data are the same kind of entry, under namespaces. Thomas, 2026-10-24:
+  "words [and] a namespace go hand-in-hand. a word like `+` is really
+  `core.+` when fully expressed."
+- **A module is a namespace,** its map with its imports and exports, and
+  needs no construct of its own (SYMBOLIC-FORTH.md 16). Imports are
+  ordered; every namespace imports the core; a name's clauses are one
+  family wherever they are found, the namespace's own first, the core's
+  last; and a name means what it means where it was written: march8
+  expands each name a clause applies to its path there.
+- **Code refers to what it applies by hash** (march4: a word's stored
+  code named each word it applied by that word's CID, so its own CID
+  covered everything beneath it; doc/lineage/march4.md, LINKING.md).
+  march8's compiled code does so now: an instance refers to the instances
+  it applies by CID. The store carries the chain up to definitions.
+- **merkle-champ 0.2 has the parts:** maps and sequences with identities
+  that do not depend on the order things were added, saving into objects
+  kept by their SHA-256, and packs of objects (MCHPACK2) that are the same
+  bytes for the same contents and are checked when read. march8 already
+  depends on it, for arrays, strings and maps.
+
+Waiting on the store: names that no cell uses yet, and `main` as a real
+word (VIEWS.md 10); a definition's identity (march8/docs/MACHINE.md, "Not
+yet"); imports pinned by their interface's hash (SYMBOLIC-FORTH.md 16).
+
+## 2. What the earlier Marches teach
+
+Each of March 1 to 5 built a store beside the system, and the system went
+around it (doc/lineage/OVERVIEW.md). march1 hashed definitions into SQLite
+and ran them by parsing their source again. march4 chained its compiled
+code by hash but never stored the definitions, which had meaning only per
+call site. march5 designed namespaces and interfaces with hashes, then
+looked names up in one flat table, and read every node back from SQLite
+as it ran.
+
+So:
+
+- **The chain of hashes runs through definitions,** not only through
+  compiled code: march4's chain, kept where the program is written.
+- **Every tool reads and writes the store:** `serve`, running and checking,
+  with no second copy of the code to drift from it.
+- **The store keeps the form that has outlived engines,** Low Stack, which
+  march8 and `compiler/lower.march` produce alike, byte for byte. Compiled
+  code is a cache kept by its CID, as march8 keeps it now, never the truth.
+- **march5's best idea is kept:** names stay out of identities, and a
+  namespace's interface is the hash of what it exports, so a change to a
+  word it does not export changes nothing an importer pinned.
+
+## 3. What is kept
+
+A store is a tree of namespaces from the root, main, each a merkle-champ
+map from names to entries:
+
+- **a word:** its clauses, in the order defined, which is the order their
+  conditions are tried in;
+- **a namespace below,** by its last part;
+- **`import#` and `export#`,** as a program writes them now;
+- **the order of its words,** as the table shows them by word and as text
+  is written out (question 5);
+- **values,** later: the global store, state under the same paths as words
+  (section 7).
+
+A clause is kept as two things:
+
+- **Its code: the Low Stack of the clause,** its signature and its body,
+  without the word's name, which is the entry's key, and with each name it
+  applies replaced by the hash of what that name finds where the clause is
+  defined (section 4). The code is kept once by its hash, so two words with
+  the same clause share it.
+- **Its labels:** the names of its inputs, its comment, the name each
+  reference was written as, and for now the text as written (question 2).
+
+The rule: what Low Stack keeps is code, and is hashed; what it drops is a
+label, kept beside it. Low Stack already drops the names of inputs:
+
+```
+sign: < i64 [ n | n 0 gt ] ? >. drop 1 ;
+```
+
+lowers to
+
+```
+sign [ [ i64 . [ a var# . 0 int# ! gt . ] ? ] sig# ! . drop . 1 int# ! ] ;
+```
+
+where `n` has become the letter `a`. So `sign`'s first clause is stored as
+that Low Stack with `i64`, `gt` and `drop` each replaced by the hash of
+what it finds in the root, with the labels `n` for its input, the names
+`i64`, `gt` and `drop`, and its comment. Renaming `n`, rewording the
+comment, or renaming `gt`, changes no code. A name no cell uses yet is a
+label like any other, which the text has no place for today (VIEWS.md 10).
+
+Each clause's code has its hash; each word, namespace and the root has its
+merkle-champ identity; the root's identity names the whole program. A
+namespace's interface is the hash of the entries it exports.
+
+## 4. Names, and the chain of hashes
+
+- **Code refers by hash.** Each name a clause applies is replaced, where
+  the clause is defined, by the hash of what the name finds there: its
+  family as that namespace sees it, the clauses of the namespace's own,
+  then of each import in order, the core's last, in the order march8 tries
+  them. Choosing among them by type still happens where applied, while
+  compiling; the hash fixes which clauses there are to choose from. This
+  is SYMBOLIC-FORTH.md 16's "a name means what it means where it was
+  written", one step on: where it was written, and as it was then.
+- **Names are labels only.** Renaming a word, or moving it to another
+  namespace, changes labels and no code, with no search and replace. A
+  view shows each reference by the name that finds it where it is shown,
+  or else by the name it was written as.
+- **A change makes new hashes up the chain,** which is the point: a clause
+  added to the core's `+` may change what a word that applies `+` means,
+  and its identity says so. Within a store, the store carries a change up
+  to every word that applies what changed, each checked again; one that no
+  longer checks is listed for attention, not changed silently, as Unison
+  does (Thomas, 2026-12-03: "in our own program I have to say it is hard
+  to imagine not wanting them all to carry"). An import from another
+  store stays as it was pinned until it is updated.
+- **The old version stays** until it is purged (Thomas: "The old version
+  doesn't go away (unless we purge it), so the old version is still
+  there. Other programs using it would still work even after it is
+  updated."). It is kept while a save reaches it; purging drops old saves
+  and what only they reach.
+- **Recursion makes a cycle,** a word that applies itself, or two that
+  apply each other. A cycle is hashed as one group, with references inside
+  it by position, as Unison does; MACHINE.md names the same cycle among
+  compiled instances ("Mutual recursion").
+- **A symbol applied from the stack** that is known while compiling is
+  pinned as a name is; one known only when the program runs is looked up
+  by name then, which the code asks for where it is written.
+- **Primitives are referred to by a fixed name,** as march4 gave them fixed
+  ids, so stored code keeps its hashes across march8s whose primitives are
+  built differently.
+
+## 5. Files, text and the page
+
+- **In:** `march8 store add FILE` reads a file into the store, as march8
+  reads a source now: a clause defined again with the same context
+  replaces the stored one, and a new context is added after the word's
+  last clause. A namespace's definitions are known before its clauses are
+  expanded, as a source's are now, so a word may be applied before it is
+  defined. `lower.march` first.
+- **Out:** `march8 store export` writes each namespace as text, its words
+  in their order and each clause's comment above it: what a file is now.
+  The text is for reading, diffs and git, made from the store. A test
+  reads it back and gets the same root identity.
+- **The page:** `march8 serve STORE`. The table's edits write into the
+  store, each making a new root. The left table lists the words of every
+  namespace, not one file's. The code pane shows the namespace the cursor
+  is in as text, typed into as now and read back into the store when
+  saved, as Unison's scratch file is.
+- **Running:** `march8 run STORE` applies `main`, a word in the root,
+  which the `main` row becomes.
+- **Compiling:** march8 compiles a namespace from the store, all its words
+  known first. A clause whose code and imports have not changed need not
+  be compiled again.
+
+## 6. On disk, and history
+
+- **A store is one file,** a merkle-champ pack of every object the current
+  root reaches, and of the saves. A save writes a new file and renames it
+  over the old, so a crash leaves the old one whole. `lower.march`'s store
+  is small; stores that grow large can have packs appended instead
+  (question 3).
+- **Each save is kept:** the root it saved, the save before it, and when.
+  So there is undo across sessions, and "what changed" between two saves,
+  words added, removed or changed, is merkle-champ's diff of their roots.
+- **The core is march8's, built in.** A store records the identity of the
+  core it was made with, so a march8 with a different core shows it as a
+  change. Later the core can be a namespace in the store, read only.
+
+## 7. Not yet
+
+- **Values under paths,** the global store: state kept in the same maps as
+  words, after words work.
+- **Imports pinned by interface hash,** and one store importing another's
+  namespaces.
+- **Merging** two lines of saves: merkle-champ's diff makes a three-way
+  merge possible, namespace by namespace.
+- **Views made from Low Stack alone,** its labels put back (question 2).
+- **Updates offered to other stores:** with a change, the list of its
+  replacements, old hash to new, which a store pinned to the old can take
+  when it chooses, as Unison's patches did.
+- **A new version applying an old one** (Thomas: "A new version could even
+  call an old one, if we wanted to allow it"): how code would name an old
+  version, by its hash or by the save it comes from.
+- **A family renamed apart:** a clause pinned to a family whose clauses
+  have since been given different names has no one name that finds it;
+  a view needs a way to show it.
+
+## 8. Questions, now decided
+
+1. **Carrying changes up:** decided (Thomas, 2026-12-03): within a store,
+   a change carries to every word that applies it (section 4).
+2. **The text as written:** decided (Thomas, 2026-12-03, of 2 to 4: "The
+   rest seem fine"): kept as a label for the first step only, so views
+   show what was typed until they can make readable code from Low Stack
+   and its labels. The text kept goes stale at the first rename, since the
+   code does not change and the text does not follow, so views made from
+   Low Stack and labels come before renaming does.
+3. **On disk:** decided: one file per store, written whole at each save,
+   to begin; a directory of packs when stores grow large.
+4. **Git:** decided: the text export is kept in git beside the store, for
+   diffs and review.
+5. **Order:** decided (Thomas, 2026-12-03): "Keep it. Though I find
+   alphabetical order helpful, and I have learned to name things to suit
+   that order: token_count is usually better than count_tokens." A
+   namespace keeps the order of its words as one entry, so reordering
+   changes the namespace's identity but no word's; a view may sort them
+   alphabetically too.
+
+## 9. First steps
+
+1. `march8 store add` and `store export`: `lower.march` into a store and
+   back out, each clause's names replaced by the hashes of what they find,
+   cycles hashed as groups. Tests: the export read back gives the same
+   root identity, and each clause's code, its hashes put back as names, is
+   march8's Low Stack for it.
+2. `march8 run STORE`, and compiling a namespace from the store.
+3. `march8 serve STORE`: the table writes into the store, and the left
+   table lists every namespace's words.
+4. Saves kept, undo across sessions, and what changed between two saves.
+5. Renaming and moving words, labels only, once views are made from Low
+   Stack and its labels.

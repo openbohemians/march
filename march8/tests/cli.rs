@@ -396,3 +396,43 @@ fn a_store_keeps_its_saves() {
         std::fs::read_to_string(&b).unwrap()
     );
 }
+
+#[test]
+fn a_word_renamed_in_a_store() {
+    // `store rename` changes the word's name in the store's table alone;
+    // the text shows it wherever it is applied (doc/design/STORE.md 14).
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let store = dir.join("rename.store");
+    let _ = std::fs::remove_file(&store);
+    let file = dir.join("rename.march");
+    std::fs::write(&file, "sq: dup * ;\nquad: sq sq ;\n3 quad\n").unwrap();
+    let s = store.to_str().unwrap();
+    march8(&["store", "add", file.to_str().unwrap(), s], "");
+    assert!(
+        march8(&["store", "rename", s, "sq", "square"], "")
+            .starts_with("renamed sq, now square: save 2")
+    );
+    assert_eq!(
+        march8(&["store", "export", s], ""),
+        "square: dup * ;\nquad: square square ;\n3 quad\n"
+    );
+    assert_eq!(
+        march8(&["store", "changes", s], ""),
+        "save 1 to save 2: 1 renamed\n  renamed  sq, now square\n"
+    );
+    assert_eq!(march8(&[s], ""), "<1> 81\n");
+    // The page's renaming: the store's text given back, or why not.
+    let json = march8::serve::rename(s, "square\nsq");
+    assert!(
+        json.starts_with("{\"saved\":true,\"text\":\"sq: dup * ;\\nquad: sq sq ;"),
+        "{json}"
+    );
+    assert!(json.ends_with("\"saves\":3}}"), "{json}");
+    let json = march8::serve::rename(s, "sq\nlength");
+    assert!(
+        json.contains("\"saved\":false") && json.contains("a word of the core's"),
+        "{json}"
+    );
+    let file = file.to_str().unwrap();
+    assert!(march8::serve::rename(file, "sq\nsquare").contains("is renamed in a store"));
+}

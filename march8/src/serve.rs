@@ -103,6 +103,7 @@ fn answer(stream: &mut TcpStream, path: &str, core: &str) -> std::io::Result<()>
         ("GET", "/source") => reply(stream, "200 OK", "application/json", source(path)),
         ("POST", "/views") => reply(stream, "200 OK", "application/json", views(&body)),
         ("POST", "/save") => reply(stream, "200 OK", "application/json", save(path, &body)),
+        ("POST", "/rename") => reply(stream, "200 OK", "application/json", rename(path, &body)),
         ("GET", "/core") => reply(stream, "200 OK", "application/json", core),
         ("GET", target) if target.starts_with("/fonts/") => match font(target) {
             Some(bytes) => reply(stream, "200 OK", "font/woff", bytes),
@@ -178,6 +179,36 @@ pub fn save(path: &str, text: &str) -> String {
     }
     let made = std::panic::catch_unwind(|| {
         store::add(std::path::Path::new(path), text).map_err(|e| e.to_string())
+    });
+    match made {
+        Ok(Ok(st)) => format!(
+            "{{\"saved\":true,\"text\":{},\"store\":{}}}",
+            quote(&st.export(true)),
+            saved(&st)
+        ),
+        Ok(Err(e)) => refused(e),
+        Err(_) => refused("march8 panicked: a bug in march8".into()),
+    }
+}
+
+/// A word renamed in the store at `path`, the body its old name and its
+/// new on two lines (doc/design/STORE.md 14): the store's text given back,
+/// each clause showing the new name where it applies the word, as `save`
+/// gives it; or why not. A file has no names apart from its text.
+pub fn rename(path: &str, body: &str) -> String {
+    let refused = |e: String| format!("{{\"saved\":false,\"error\":{}}}", quote(&e));
+    if !is_store(path) {
+        return refused(
+            "a word is renamed in a store: in a file, its name is only its text".into(),
+        );
+    }
+    let mut lines = body.lines();
+    let (Some(from), Some(to)) = (lines.next(), lines.next()) else {
+        return refused("a word's name and its new one, on two lines".into());
+    };
+    let (from, to) = (from.trim(), to.trim());
+    let made = std::panic::catch_unwind(|| {
+        store::rename(std::path::Path::new(path), from, to).map_err(|e| e.to_string())
     });
     match made {
         Ok(Ok(st)) => format!(

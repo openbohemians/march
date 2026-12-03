@@ -90,6 +90,10 @@ const USAGE: &str =
        march8 store restore STORE N
                               saves STORE as save N had it, after its last: an undo that
                               keeps everything
+       march8 store rename STORE OLD NEW
+                              renames the word OLD, or moves it to another namespace, NEW
+                              a path; no code changes, and no clause, as each shows the
+                              names of the words it applies from where they are now
        march8 store lower STORE
                               writes the program STORE compiles: Low Stack read from its
                               code, each name put back from its hashes
@@ -120,7 +124,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         args.next();
         let rest: Vec<String> = args.collect();
         let usage = "usage: march8 store add FILE STORE | export STORE [N] | saves STORE | \
-                     changes STORE [FROM [TO]] | restore STORE N | lower STORE | check FILE";
+                     changes STORE [FROM [TO]] | restore STORE N | rename STORE OLD NEW | lower STORE | \
+                     check FILE";
         let hex = |id: [u8; 32]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let load = |p: &str| march8::store::Store::load(std::path::Path::new(p));
         let number = |n: &str| -> Result<usize, Box<dyn std::error::Error>> {
@@ -190,6 +195,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     march8::store::summary(&changes)
                 );
                 print!("{}", march8::store::report(&changes));
+            }
+            ["rename", store, from, to] => {
+                let st = march8::store::rename(std::path::Path::new(store), from, to)?;
+                let count = st.saves()?.len();
+                println!(
+                    "renamed {from}, now {to}: save {count}, {}",
+                    hex(st.identity())
+                );
             }
             ["restore", store, n] => {
                 let st = march8::store::restore(std::path::Path::new(store), number(n)?)?;

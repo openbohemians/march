@@ -1426,7 +1426,10 @@ last (STORE.md 13): `march8 store saves STORE` lists them, `store changes
 STORE [FROM [TO]]` says what changed between two, words added, removed,
 renamed, their code changed or carried or their labels, `store restore
 STORE N` saves an old one again, and `store export STORE N` writes one
-out.
+out. A clause keeps no name of a word of the store's: each is put back
+from where the word is now (STORE.md 14), so `store rename STORE OLD NEW`,
+or the word's cell in the page, renames or moves a word without changing
+any clause, refused if the text would read back as other code.
 
 ## Errors
 

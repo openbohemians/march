@@ -576,14 +576,16 @@ const NOTHING = "\u0000";
 function cell(r, col, blank, isCore) {
   const names = col === "names" && pending.has(r.key) ? pending.get(r.key).join(" ") : null;
   const v = names ?? r[col];
+  // A word's name is edited only in a store, which renames it everywhere.
   const edits = r.draft ? EDITS.includes(col) || (col === "word" && draft.kind === "word")
-    : r.main === undefined ? EDITS.includes(col)
+    : r.main === undefined ? EDITS.includes(col) || (col === "word" && !!stored && !blank)
     : (col === "body" && r.main <= 1) || (col === "comment" && r.main === 1);
   const bad = r.draft && col === "word" && draft.problem;
   const cls = [!isCore && edits ? "edit" : "", col === listing ? "group" : "", names !== null ? "pending" : "",
     !blank && v === NOTHING ? "quiet" : "", bad ? "bad" : ""];
   const title = bad ? ` title="${esc(draft.problem)}"`
     : r.draft ? ` title="Enter adds it; Escape leaves it unwritten"`
+    : col === "word" && edits ? ` title="${esc(RENAMES)}"`
     : names !== null ? ` title="${esc(PENDING)}"`
     : col === "body" && r.main > 1 ? ` title="${esc(SPREAD)}"`
     : !blank && v && v !== NOTHING ? ` title="${tip(v)}"` : "";
@@ -607,6 +609,8 @@ function withDraft(list) {
   if (i < 0 && draft.anchor) i = list.map(x => x.name).lastIndexOf(draft.anchor);
   return [...list.slice(0, i < 0 ? list.length : i + 1), r, ...list.slice(i < 0 ? list.length : i + 1)];
 }
+const RENAMES = "Enter renames it in the store, wherever it is applied; a path moves it to "
+  + "another namespace. The text must be saved first.";
 const PENDING = "Kept once the condition or the body uses them, beginning with |. "
   + "Until there is a store, the text has no place for a name nothing uses.";
 const SPREAD = "What the file runs is written in more than one place in it, between its clauses, "
@@ -1448,7 +1452,8 @@ function startEdit(key, col) {
   const r = rowOf(key);
   const td = wordsEl.querySelector(`tr[data-key="${quoted(key)}"] td[data-col="${col}"]`);
   if (!r || !td) return;
-  const was = col === "names" && pending.has(key) ? pending.get(key).join(" ") : r.cells[col];
+  const was = col === "names" && pending.has(key) ? pending.get(key).join(" ")
+    : col === "word" && key !== DRAFT ? r.word : r.cells[col];
   editing = { key, col, td, was };
   if (td.dataset.draft === undefined) td.textContent = was;
   // A cell refused keeps its reason on hover while it is fixed.
@@ -1523,6 +1528,7 @@ function saveCell(key, col, text) {
     return;
   }
   if (key === MAIN && col === "body") return inTurn(() => writeMain(text));
+  if (col === "word") return inTurn(() => renameWord(rowOf(key).name, text.trim()));
   if (col === "comment") return inTurn(() => writeComment(key, text));
   const r = rowOf(key);
   if (col === "names" && r && !r.cells.used.context && !r.cells.used.body) {
@@ -1552,6 +1558,33 @@ function saveCell(key, col, text) {
     if (uses(v.context) || uses(v.body)) pending.delete(key);
     await rewrite(key, true, { inputs: split(v.takes).join(" "), when, body, sigChanged, bodyChanged });
   });
+}
+
+// A word renamed in the store, or moved, given a path: the store changes
+// its name alone and gives back its text, each clause showing the new name
+// where it applies the word (doc/design/STORE.md 14). Only with the text
+// saved, as the store renames the word as it was saved.
+async function renameWord(from, to) {
+  const again = () => { listed = null; render(); };
+  if (ed.value !== saved) {
+    alert("Save first: the store renames the word as it was last saved.");
+    return again();
+  }
+  let j;
+  try {
+    j = await (await fetch("/rename", { method: "POST", body: `${from}\n${to}` })).json();
+  } catch (e) {
+    j = { saved: false, error: "march8 serve is not answering: " + e };
+  }
+  if (!j.saved) {
+    alert("Not renamed: " + j.error);
+    return again();
+  }
+  write(0, ed.value.length, j.text, Math.min(ed.selectionStart, j.text.length));
+  saved = j.text;
+  stored = j.store;
+  state();
+  check();
 }
 
 // The comment above a clause written as its `--` lines, in place of those

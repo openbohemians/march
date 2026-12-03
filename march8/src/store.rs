@@ -20,7 +20,7 @@ use merkle_champ::{
     write_tagged,
 };
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::rc::Rc;
 
@@ -57,12 +57,29 @@ pub struct Word {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clause {
     pub code: Identity,
-    /// Its text as written, for the first step only (STORE.md 8, 2).
+    /// Its text as written, from after its word's name, without the names
+    /// of the store's words it applies: each is put back as the path the
+    /// store has for the word now, so renaming a word changes no clause
+    /// (STORE.md 14).
     pub text: String,
     /// The `--` lines just above it, without their dashes.
     pub comment: String,
-    /// Each name it applies, as written, in order.
-    pub refs: Vec<String>,
+    /// Each name it applies, in the order its code applies them.
+    pub refs: Vec<Applied>,
+}
+
+/// A name a clause applies, as its labels keep it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Applied {
+    /// Left in the text as written: a word of the core's or of march8's,
+    /// or a name that found none.
+    Written(String),
+    /// A word of the store's, taken out of the text: where in the text its
+    /// name goes, in bytes; and what of the word's path was not written
+    /// there, `math.` for `sq` written for `math.sq` by an import, or none
+    /// for a word of the clause's own namespace, written by its last part
+    /// wherever the clause is.
+    Word { at: usize, less: Option<String> },
 }
 
 /// What the root's order holds: a word, by its path; a comment on its own;
@@ -285,10 +302,12 @@ impl Store {
             _ => Vec::new(),
         };
         let mut written = HashSet::new();
-        let clauses = |w: &Word, out: &mut String| {
+        let paths: HashMap<Identity, String> =
+            self.words().into_iter().map(|(p, w)| (w.code, p)).collect();
+        let clauses = |p: &str, w: &Word, out: &mut String| {
             for c in &w.clauses {
                 commented(&c.comment, out);
-                out.push_str(&c.text);
+                out.push_str(&shown(&self.objects, &paths, p, w, c));
                 out.push('\n');
             }
         };
@@ -298,13 +317,13 @@ impl Store {
                 Item::Note(n) => commented(n, &mut out),
                 Item::Word(p) => {
                     if let Some(Entry::Word(w)) = self.get(p) {
-                        clauses(w, &mut out);
+                        clauses(p, w, &mut out);
                         written.insert(p.clone());
                     }
                 }
                 Item::Main => {
                     if main && let Some(Entry::Word(w)) = self.root.get(&MAIN.to_string()) {
-                        clauses(w, &mut out);
+                        clauses(MAIN, w, &mut out);
                     }
                     written.insert(MAIN.to_string());
                 }
@@ -317,8 +336,8 @@ impl Store {
             .filter(|(p, _)| !written.contains(p))
             .collect();
         rest.sort_by(|a, b| a.0.cmp(&b.0));
-        for (_, w) in rest {
-            clauses(w, &mut out);
+        for (p, w) in rest {
+            clauses(&p, w, &mut out);
         }
         out
     }
@@ -377,6 +396,98 @@ pub fn numbered(saves: &[Save], n: usize) -> Result<&Save> {
     Ok(&saves[count - n])
 }
 
+/// The store at `path` with the word at `from` renamed `to`, saved after
+/// its last save (STORE.md 14).
+pub fn rename(path: &std::path::Path, from: &str, to: &str) -> Result<Store> {
+    let mut st = renamed(Store::load(path)?, from, to)?;
+    st.save(path)?;
+    Ok(st)
+}
+
+/// A store with the word at `from` renamed `to`, or moved, if `to` is in
+/// another namespace: its entry put at its new path and the order naming it
+/// there, and nothing else, since no clause keeps the name of a word of
+/// the store's (STORE.md 14). Refused if the text it is shown as would not
+/// read back as the same code: where a name would find other words than
+/// it does.
+pub fn renamed(mut st: Store, from: &str, to: &str) -> Result<Store> {
+    if from == MAIN || to == MAIN {
+        return Err("`main` is the code outside the clauses, and has no name to change".into());
+    }
+    let Some(Entry::Word(w)) = st.get(from).cloned() else {
+        return Err(format!("the store has no word `{from}`").into());
+    };
+    if st.get(to).is_some() {
+        return Err(format!("`{to}` is in the store already").into());
+    }
+    let parts: Vec<&str> = to.split('.').collect();
+    let named = |p: &&str| {
+        let none = Symbols::parse("").expect("an empty table");
+        let one = read::read_symbolic(p, &none)
+            .is_ok_and(|t| t.len() == 1 && t[0].tok == Tok::Name((*p).into()));
+        one && !p.contains(['.', ':', '\'']) && !read::is_variable(p)
+    };
+    if !parts.iter().all(named) {
+        return Err(format!("`{to}` is not a word's name").into());
+    }
+    take(&mut st.root, &from.split('.').collect::<Vec<_>>());
+    put(&mut st.root, &parts, Entry::Word(w))?;
+    if let Some(Entry::Order(items)) = st.root.get(&ORDER.to_string()).cloned() {
+        let items = items
+            .into_iter()
+            .map(|i| match i {
+                Item::Word(p) if p == from => Item::Word(to.to_string()),
+                i => i,
+            })
+            .collect();
+        st.root.insert(ORDER.into(), Entry::Order(items));
+    }
+    // Read back, the text it is shown as must be the same code.
+    let last = parts.last().expect("a part");
+    let core = core_names()?;
+    let hint = match core.values().any(|p| p.strip_prefix("core.") == Some(last)) {
+        true => format!("; `{last}` is a word of the core's as well"),
+        false => String::new(),
+    };
+    let back = build(&st.export(true))
+        .map_err(|e| format!("renamed, the program would not compile{hint}: {e}"))?;
+    let codes = |s: &Store| -> BTreeMap<String, Identity> {
+        s.words().into_iter().map(|(p, w)| (p, w.code)).collect()
+    };
+    let (now, read) = (codes(&st), codes(&back));
+    if let Some(p) = now
+        .keys()
+        .chain(read.keys())
+        .find(|p| now.get(*p) != read.get(*p))
+    {
+        return Err(format!(
+            "renamed, `{p}` would apply other words than it does: `{to}` would find \
+             other words too where it is applied, or not be found there{hint}"
+        )
+        .into());
+    }
+    Ok(st)
+}
+
+/// The entry at a path taken out, and a namespace it leaves empty.
+fn take(map: &mut Namespace, path: &[&str]) -> Option<Entry> {
+    let (first, rest) = path.split_first()?;
+    let key = first.to_string();
+    if rest.is_empty() {
+        return map.remove(&key);
+    }
+    let Some(Entry::Space(mut below)) = map.get(&key).cloned() else {
+        return None;
+    };
+    let e = take(&mut below, rest);
+    if below.is_empty() {
+        map.remove(&key);
+    } else {
+        map.insert(key, Entry::Space(below));
+    }
+    e
+}
+
 fn commented(text: &str, out: &mut String) {
     if text.is_empty() {
         return;
@@ -406,6 +517,9 @@ struct Draft {
     refs: Vec<Ref>,
     text: String,
     comment: String,
+    /// Each line of its text: its line in the source, and the characters
+    /// of it before the text.
+    lines: Vec<(u32, usize)>,
 }
 
 /// A name applied: where among the clause's tokens, its path, and the
@@ -499,17 +613,30 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
                 .collect()
         };
         for (a, b) in chosen {
-            let (text, comment) = if w.core {
-                (String::new(), String::new())
+            let (text, comment, at) = if w.core {
+                (String::new(), String::new(), Vec::new())
             } else {
                 let (from, to) = (toks[a].pos, toks[b].pos);
                 for l in from.line..=to.line {
                     covered[l as usize] = true;
                 }
                 starts.push((from, i));
+                let at = (from.line..=to.line)
+                    .map(|l| {
+                        (
+                            l,
+                            if l == from.line {
+                                from.col as usize - 1
+                            } else {
+                                0
+                            },
+                        )
+                    })
+                    .collect();
                 (
                     slice(&lines, from, to),
                     comment_above(&lines, from, &mut taken),
+                    at,
                 )
             };
             w.clauses.push(Draft {
@@ -522,6 +649,7 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
                 refs: Vec::new(),
                 text,
                 comment,
+                lines: at,
             });
         }
     }
@@ -565,6 +693,7 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
                 refs: Vec::new(),
                 text,
                 comment,
+                lines: ls.iter().map(|&l| (l, 0)).collect(),
             }],
         });
         Some(ls[0])
@@ -690,17 +819,21 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
             core_words.push((&w.path, id));
             continue;
         }
+        let head = (*w.path != *MAIN).then_some(&*w.path);
         let clauses = w
             .clauses
             .iter()
             .zip(&codes[i])
-            .map(|(c, &code)| Clause {
-                code,
-                text: c.text.clone(),
-                comment: c.comment.clone(),
-                refs: c.refs.iter().map(|r| r.written.to_string()).collect(),
+            .map(|(c, &code)| {
+                let (text, refs) = labelled(c, &words, head)?;
+                Ok(Clause {
+                    code,
+                    text,
+                    comment: c.comment.clone(),
+                    refs,
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         put(
             &mut root,
             &w.path.split('.').collect::<Vec<_>>(),
@@ -728,6 +861,83 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
         },
         core_names,
     ))
+}
+
+/// A clause's text from after its word's name, `head`, with the name of
+/// each of the store's words it applies taken out; and each name it
+/// applies, as its labels keep it (STORE.md 14).
+fn labelled(c: &Draft, words: &[Built], head: Option<&str>) -> Result<(String, Vec<Applied>)> {
+    let own = head.map_or("", namespace_of);
+    let chars: Vec<char> = c.text.chars().collect();
+    let skip = match head {
+        Some(h) => {
+            let named = format!("{h}:");
+            if !c.text.starts_with(&named) {
+                return Err(format!("a clause of `{h}` is not written after `{named}`").into());
+            }
+            h.chars().count()
+        }
+        None => 0,
+    };
+    // A place in the source as a place in the text, in characters.
+    let lens: Vec<usize> = c.text.split('\n').map(|l| l.chars().count() + 1).collect();
+    let place = |p: Pos| -> Option<usize> {
+        let k = c.lines.iter().position(|&(l, _)| l == p.line)?;
+        let col = (p.col as usize).checked_sub(1 + c.lines[k].1)?;
+        Some(lens[..k].iter().sum::<usize>() + col)
+    };
+    let mut out: Vec<(usize, usize, Option<String>)> = Vec::new();
+    let mut refs = Vec::new();
+    for r in &c.refs {
+        let path = match r.found.first() {
+            Some(Found::Word(j)) if !words[*j].core => Some(&*words[*j].path),
+            _ => None,
+        };
+        let written: Vec<char> = r.written.chars().collect();
+        let at = c
+            .raw
+            .get(r.at)
+            .and_then(|t| place(t.pos))
+            .filter(|&a| a >= skip && chars.get(a..a + written.len()) == Some(&written[..]))
+            .filter(|&a| out.last().is_none_or(|&(b, n, _)| b + n <= a));
+        let less = path.and_then(|p| {
+            let w = &*r.written;
+            let less = &p[..p.len().saturating_sub(w.len())];
+            (p.ends_with(w) && (less.is_empty() || less.ends_with('.')))
+                .then(|| (less != own).then(|| less.to_string()))
+        });
+        match (at, less) {
+            (Some(a), Some(less)) => {
+                out.push((a, written.len(), less));
+                refs.push(Applied::Word { at: 0, less: None });
+            }
+            _ => refs.push(Applied::Written(r.written.to_string())),
+        }
+    }
+    // The text without them, and where each was, in bytes.
+    let mut text = String::new();
+    let mut places = Vec::new();
+    let mut k = skip;
+    for &(a, n, _) in &out {
+        text.extend(&chars[k..a]);
+        places.push(text.len());
+        k = a + n;
+    }
+    text.extend(&chars[k..]);
+    let mut taken = out.into_iter().zip(places);
+    for r in &mut refs {
+        if let Applied::Word { at, less } = r {
+            let ((_, _, l), p) = taken.next().expect("one place each");
+            (*at, *less) = (p, l);
+        }
+    }
+    Ok((text, refs))
+}
+
+/// A path's namespace, as written before its last part: `math.` for
+/// `math.sq`, nothing for `sq`.
+fn namespace_of(path: &str) -> &str {
+    path.rfind('.').map_or("", |i| &path[..=i])
 }
 
 /// Whether one of a word's clauses applies the word at `i`.
@@ -1031,10 +1241,24 @@ impl Identify for Entry {
                     put_bytes(&mut b, c.comment.as_bytes());
                     b.extend((c.refs.len() as u64).to_le_bytes());
                     for r in &c.refs {
-                        put_bytes(&mut b, r.as_bytes());
+                        match r {
+                            Applied::Written(name) => {
+                                b.push(b'w');
+                                put_bytes(&mut b, name.as_bytes());
+                            }
+                            Applied::Word { at, less } => {
+                                b.push(if less.is_some() { b'p' } else { b'o' });
+                                b.extend((*at as u64).to_le_bytes());
+                                if let Some(less) = less {
+                                    put_bytes(&mut b, less.as_bytes());
+                                }
+                            }
+                        }
                     }
                 }
-                write_tagged(sink, b'W', &b);
+                // `V`: the text without the store's names (STORE.md 14);
+                // `W`, before, the text as written.
+                write_tagged(sink, b'V', &b);
             }
             Entry::Order(items) => {
                 let mut b = (items.len() as u64).to_le_bytes().to_vec();
@@ -1073,19 +1297,44 @@ impl Decode for Entry {
                     DecodeError::Malformed("an identity's length")
                 })?))
             }
-            Some(b'W') => {
-                let mut r = Reader(read_tagged(input, b'W')?);
+            Some(&tag @ (b'V' | b'W')) => {
+                let mut r = Reader(read_tagged(input, tag)?);
                 let code = r.id()?;
                 let n = r.count()?;
                 let mut clauses = Vec::new();
                 for _ in 0..n {
                     let code = r.id()?;
-                    let text = r.text()?;
+                    let mut text = r.text()?;
                     let comment = r.text()?;
                     let k = r.count()?;
-                    let refs = (0..k)
-                        .map(|_| r.text())
-                        .collect::<std::result::Result<_, _>>()?;
+                    let mut refs = Vec::new();
+                    for _ in 0..k {
+                        let kind = if tag == b'W' { b'w' } else { r.take(1)?[0] };
+                        refs.push(match kind {
+                            b'w' => Applied::Written(r.text()?),
+                            b'p' => {
+                                let at = r.count()?;
+                                Applied::Word {
+                                    at,
+                                    less: Some(r.text()?),
+                                }
+                            }
+                            b'o' => Applied::Word {
+                                at: r.count()?,
+                                less: None,
+                            },
+                            _ => return Err(DecodeError::Malformed("a name's kind")),
+                        });
+                    }
+                    // Before, the text as written, its word's name first, as
+                    // `name:`; its names left in it.
+                    if tag == b'W'
+                        && let Some(first) = text.split_whitespace().next()
+                        && first.len() > 1
+                        && first.ends_with(':')
+                    {
+                        text = text[first.len() - 1..].to_string();
+                    }
                     clauses.push(Clause {
                         code,
                         text,
@@ -1156,52 +1405,120 @@ impl Names {
     /// its first identity names; and each reference's items with `^k`
     /// made the identity of its group's member k, and its label.
     fn code(&self, objects: &Objects, word: &str, w: &Word, c: &Clause) -> Result<Code> {
-        let bytes = objects.get(&c.code).ok_or("a clause's code missing")?;
-        let code = std::str::from_utf8(
-            bytes
-                .strip_prefix(b"march8/clause/v1\n".as_slice())
-                .ok_or("not a clause's code")?,
-        )?;
-        // A member of a group: the group, so `^k` names its member k.
-        let group = objects
-            .get(&w.code)
-            .and_then(|b| b.strip_prefix(b"march8/member/v1\n".as_slice()))
-            .and_then(|b| b.get(..32))
-            .map(<[u8]>::to_vec);
+        let (code, all) = references(objects, w, c)?;
+        let mut all = all.into_iter();
         let mut refs = Vec::new();
-        let text = unreferenced(code, &mut |items: &str| {
-            let label = c.refs.get(refs.len()).cloned().unwrap_or_default();
-            let items = items
-                .split(' ')
-                .map(|item| match item.strip_prefix('^') {
-                    Some(k) => {
-                        let g = group.as_ref().ok_or("`^` outside a group")?;
-                        let mut b = b"march8/member/v1\n".to_vec();
-                        b.extend(g);
-                        b.extend(k.parse::<u64>()?.to_le_bytes());
-                        Ok(hex_ref(Sha256::digest(&b).into()))
-                    }
-                    None => Ok(item.to_string()),
-                })
-                .collect::<Result<Vec<String>>>()?;
+        let text = unreferenced(&code, &mut |_| {
+            let items = all.next().ok_or("more references than the code had")?;
             let first = &items[0];
             let path = match first.strip_prefix(['=', '?']) {
                 Some(p) => p.to_string(),
-                None => {
-                    let id = id_of(first)?;
-                    self.path
-                        .get(&id)
-                        .ok_or(format!(
-                            "`{word}` applies `{label}` as it was, a version the store no \
-                             longer has (old versions are not kept yet)"
-                        ))?
-                        .clone()
+                None => self
+                    .path
+                    .get(&id_of(first)?)
+                    .ok_or(format!(
+                        "`{word}` applies a word as it was, a version the store no longer has"
+                    ))?
+                    .clone(),
+            };
+            let label = match c.refs.get(refs.len()) {
+                Some(Applied::Written(name)) => name.clone(),
+                Some(Applied::Word { less, .. }) => {
+                    written(&path, less.as_deref(), word).to_string()
                 }
+                None => path.clone(),
             };
             refs.push((items, label, path.clone()));
             Ok(path)
         })?;
         Ok(Code { text, refs })
+    }
+}
+
+/// A clause's code, and each reference in it: the words it finds, with
+/// `^k` made the identity of its group's member k.
+fn references(objects: &Objects, w: &Word, c: &Clause) -> Result<(String, Vec<Vec<String>>)> {
+    let bytes = objects.get(&c.code).ok_or("a clause's code missing")?;
+    let code = std::str::from_utf8(
+        bytes
+            .strip_prefix(b"march8/clause/v1\n".as_slice())
+            .ok_or("not a clause's code")?,
+    )?;
+    // A member of a group: the group, so `^k` names its member k.
+    let group = objects
+        .get(&w.code)
+        .and_then(|b| b.strip_prefix(b"march8/member/v1\n".as_slice()))
+        .and_then(|b| b.get(..32))
+        .map(<[u8]>::to_vec);
+    let mut all = Vec::new();
+    unreferenced(code, &mut |items: &str| {
+        let items = items
+            .split(' ')
+            .map(|item| match item.strip_prefix('^') {
+                Some(k) => {
+                    let g = group.as_ref().ok_or("`^` outside a group")?;
+                    let mut b = b"march8/member/v1\n".to_vec();
+                    b.extend(g);
+                    b.extend(k.parse::<u64>()?.to_le_bytes());
+                    Ok(hex_ref(Sha256::digest(&b).into()))
+                }
+                None => Ok(item.to_string()),
+            })
+            .collect::<Result<Vec<String>>>()?;
+        all.push(items);
+        Ok(String::new())
+    })?;
+    Ok((code.to_string(), all))
+}
+
+/// A clause as it is shown: its word's path, then its text with each of
+/// the store's words it applies put back by the path `paths` has for it
+/// now, less what of it was not written there (STORE.md 14).
+fn shown(
+    objects: &Objects,
+    paths: &HashMap<Identity, String>,
+    word: &str,
+    w: &Word,
+    c: &Clause,
+) -> String {
+    let all = references(objects, w, c)
+        .map(|(_, all)| all)
+        .unwrap_or_default();
+    let mut out = String::new();
+    if word != MAIN {
+        out.push_str(word);
+    }
+    let mut k = 0;
+    for (r, items) in c
+        .refs
+        .iter()
+        .zip(all.iter().map(Some).chain(std::iter::repeat(None)))
+    {
+        let Applied::Word { at, less } = r else {
+            continue;
+        };
+        let at = (*at).min(c.text.len());
+        out.push_str(c.text.get(k..at).unwrap_or_default());
+        let first = items.and_then(|i| i.first()).and_then(|f| id_of(f).ok());
+        match first.and_then(|id| paths.get(&id)) {
+            Some(p) => out.push_str(written(p, less.as_deref(), word)),
+            None => out.push('?'),
+        }
+        k = at;
+    }
+    out.push_str(c.text.get(k..).unwrap_or_default());
+    out
+}
+
+/// How a clause of the word at `word` writes the path `path` of a word of
+/// the store's it applies: by its last part if it is in the clause's own
+/// namespace and was written so, else less what was not written of it.
+fn written<'a>(path: &'a str, less: Option<&str>, word: &str) -> &'a str {
+    let own = if word == MAIN { "" } else { namespace_of(word) };
+    match less {
+        None if namespace_of(path) == own => &path[own.len()..],
+        None => path,
+        Some(less) => path.strip_prefix(less).unwrap_or(path),
     }
 }
 
@@ -1759,8 +2076,11 @@ mod tests {
         let b = build("square: dup * ;\nquad: square square ;\n").unwrap();
         assert_eq!(word(&a, "quad").code, word(&b, "quad").code);
         assert_eq!(word(&a, "sq").code, word(&b, "square").code);
-        assert_ne!(a.identity(), b.identity(), "the labels differ");
-        assert_eq!(word(&b, "quad").clauses[0].refs, ["square", "square"]);
+        assert_ne!(a.identity(), b.identity(), "the words' names differ");
+        // `quad` keeps no name of `sq`'s: each is put back from the table.
+        assert_eq!(word(&a, "quad").clauses, word(&b, "quad").clauses);
+        assert_eq!(word(&b, "quad").clauses[0].text, ":   ;");
+        assert!(b.export(true).contains("quad: square square ;"));
     }
 
     #[test]
@@ -1830,7 +2150,7 @@ mod tests {
         st.objects.extend(other.objects.clone());
         st.root.insert("sq".into(), new);
         let e = run(&mut Session::new(), &st).unwrap_err().to_string();
-        assert!(e.contains("`quad` applies `sq` as it was"), "{e}");
+        assert!(e.contains("`quad` applies a word as it was"), "{e}");
         st.root.insert("sq".into(), sq.unwrap());
         assert!(run(&mut Session::new(), &st).is_ok());
     }
@@ -1842,7 +2162,10 @@ mod tests {
         let src = "b.go: < string >. drop 1 ;\napp.import#: [| b.* |] ;\n\
                    app.go: < i64 >. drop 2 ;\napp.f: go ;\n";
         let mut st = build(src).unwrap();
-        assert_eq!(word(&st, "app.f").clauses[0].refs, ["go"]);
+        assert_eq!(
+            word(&st, "app.f").clauses[0].refs,
+            [Applied::Word { at: 2, less: None }]
+        );
         assert!(run(&mut Session::new(), &st).is_ok());
         let Some(Entry::Space(mut app)) = st.root.get(&"app".to_string()).cloned() else {
             panic!("no namespace `app`")
@@ -1902,8 +2225,9 @@ mod tests {
             changes(&x.root, &y.root, &objects, &core).unwrap()
         };
         use Change::*;
-        // Renamed with its uses, a comment reworded, one word gone and
-        // another come: no code changed but where names are.
+        // Renamed, a comment reworded, one word gone and another come: no
+        // code changed, and `quad`, which applies the word renamed, not even
+        // in its labels, which keep no name of the store's words.
         let b = "square: dup * ;\nquad: square square ;\n-- The one.\none: 1 ;\nnew: 3 ;\n";
         assert_eq!(
             between(a, b),
@@ -1912,7 +2236,6 @@ mod tests {
                 Renamed("sq".into(), "square".into()),
                 Added("new".into()),
                 Labels("one".into(), vec!["comment"]),
-                Labels("quad".into(), vec!["text", "names"]),
             ]
         );
         // A word's own code, and the change carried to what applies it.
@@ -1931,6 +2254,85 @@ mod tests {
     }
 
     #[test]
+    fn renaming_a_word_changes_its_entry_alone() {
+        // STORE.md 14: no clause keeps the name of a word of the store's,
+        // each shown by the path the store has for it now.
+        let src = "-- Squares.\nsq: dup * ;\nquad: sq sq ;\n\n3 quad\n";
+        let st = build(src).unwrap();
+        let new = renamed(st.clone(), "sq", "square").unwrap();
+        let core = core_names().unwrap();
+        let mut objects = st.objects.clone();
+        objects.extend(new.objects.clone());
+        let found = changes(&st.root, &new.root, &objects, &core).unwrap();
+        assert_eq!(found, [Change::Renamed("sq".into(), "square".into())]);
+        assert_eq!(new.export(true), src.replace("sq", "square"));
+        assert!(run(&mut Session::new(), &new).is_ok());
+        // Read back from its text, it is the same store.
+        assert_eq!(build(&new.export(true)).unwrap().identity(), new.identity());
+    }
+
+    #[test]
+    fn moving_a_word_writes_each_name_from_where_it_is_applied() {
+        // `sq` written by its last part in its own namespace stays so when
+        // its clause moves with it; out of it, by its path.
+        let src = "math.sq: dup * ;\nmath.quad: sq sq ;\nfour: 2 math.quad ;\nfour\n";
+        let st = renamed(build(src).unwrap(), "math.quad", "quad").unwrap();
+        assert_eq!(
+            st.export(true),
+            "math.sq: dup * ;\nquad: math.sq math.sq ;\nfour: 2 quad ;\nfour\n"
+        );
+        let st = renamed(st, "math.sq", "fmt.sq").unwrap();
+        assert!(st.get("math").is_none(), "a namespace left empty goes");
+        assert!(st.export(true).contains("quad: fmt.sq fmt.sq ;"));
+        let st = renamed(build(src).unwrap(), "math.sq", "math.square").unwrap();
+        assert!(st.export(true).contains("math.quad: square square ;"));
+    }
+
+    #[test]
+    fn a_rename_that_would_change_code_is_refused() {
+        let src = "math.sq: dup * ;\nmath.quad: sq sq ;\nlen: 1 ;\n3 math.quad len\n";
+        let refused = |from: &str, to: &str| match renamed(build(src).unwrap(), from, to) {
+            Ok(_) => panic!("`{from}` renamed `{to}`"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            refused("math.sq", "square").contains("no word `square` in `math`"),
+            "a namespace sees not the root's words"
+        );
+        assert!(refused("len", "length").contains("a word of the core's as well"));
+        assert!(refused("len", "math.sq").contains("in the store already"));
+        assert!(refused("main", "go").contains("no name to change"));
+        assert!(refused("nope", "go").contains("no word `nope`"));
+        assert!(refused("len", "a b").contains("not a word's name"));
+    }
+
+    #[test]
+    fn a_store_from_before_names_were_taken_out_still_reads() {
+        // A word kept as `W`: its text as written, its names in it.
+        let st = build("sq: dup * ;\n").unwrap();
+        let w = word(&st, "sq");
+        let mut b = w.code.to_vec();
+        b.extend(1u64.to_le_bytes());
+        b.extend(w.clauses[0].code);
+        put_bytes(&mut b, b"sq: dup * ;");
+        put_bytes(&mut b, b"");
+        b.extend(1u64.to_le_bytes());
+        put_bytes(&mut b, b"dup");
+        let mut old = Vec::new();
+        write_tagged(&mut old, b'W', &b);
+        let objects = Objects::new();
+        let e = Entry::decode(&mut old.as_slice(), &mut Loader::new(&objects)).unwrap();
+        let Entry::Word(back) = &e else {
+            panic!("a word")
+        };
+        assert_eq!(back.clauses[0].text, ": dup * ;");
+        assert_eq!(back.clauses[0].refs, [Applied::Written("dup".into())]);
+        let mut st = st.clone();
+        st.root.insert("sq".into(), e);
+        assert_eq!(st.export(true), "sq: dup * ;\n");
+    }
+
+    #[test]
     fn a_store_made_with_another_core_is_refused() {
         let mut st = build("3 4 +\n").unwrap();
         st.root.insert(CORE_ID.into(), Entry::Id([0; 32]));
@@ -1945,8 +2347,14 @@ mod tests {
         assert!(matches!(st.get("math"), Some(Entry::Space(_))));
         let sq = word(&st, "math.sq");
         assert_eq!(sq.clauses[0].comment, "Squares.");
-        assert_eq!(sq.clauses[0].text, "math.sq: dup * ; -- twice");
-        assert_eq!(word(&st, MAIN).clauses[0].refs, ["math.sq", "drop"]);
+        assert_eq!(sq.clauses[0].text, ": dup * ; -- twice");
+        assert_eq!(
+            word(&st, MAIN).clauses[0].refs,
+            [
+                Applied::Word { at: 2, less: None },
+                Applied::Written("drop".into())
+            ]
+        );
         assert_eq!(st.export(true), src);
         assert!(!st.export(false).contains("drop"));
         assert_eq!(build(&st.export(true)).unwrap().identity(), st.identity());

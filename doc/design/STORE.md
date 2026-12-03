@@ -3,7 +3,7 @@
 *Drafted 2026-12-02; its questions decided 2026-12-03 (section 8); the
 first step built 2026-12-03 (section 10), the second but for compiling
 only what changed (section 11), the third with the whole store as one
-text (section 12), and the fourth (section 13).*
+text (section 12), the fourth (section 13), and the fifth (section 14).*
 
 Thomas, 2026-12-02: "One thing we have to do is move away from just seeing
 one file -- unless our programs are going to be all one file? Was that the
@@ -87,7 +87,8 @@ A clause is kept as two things:
   defined (section 4). The code is kept once by its hash, so two words with
   the same clause share it.
 - **Its labels:** the names of its inputs, its comment, the name each
-  reference was written as, and for now the text as written (question 2).
+  reference was written as, and the text as written, less the names of
+  the store's words (question 2, section 14).
 
 The rule: what Low Stack keeps is code, and is hashed; what it drops is a
 label, kept beside it. Low Stack already drops the names of inputs:
@@ -196,7 +197,8 @@ namespace's interface is the hash of the entries it exports.
   namespaces.
 - **Merging** two lines of saves: merkle-champ's diff makes a three-way
   merge possible, namespace by namespace.
-- **Views made from Low Stack alone,** its labels put back (question 2).
+- **Views made from Low Stack alone,** its labels put back (question 2):
+  for code that comes with no text, a word imported from another store.
 - **Updates offered to other stores:** with a change, the list of its
   replacements, old hash to new, which a store pinned to the old can take
   when it chooses, as Unison's patches did.
@@ -212,11 +214,14 @@ namespace's interface is the hash of the entries it exports.
 1. **Carrying changes up:** decided (Thomas, 2026-12-03): within a store,
    a change carries to every word that applies it (section 4).
 2. **The text as written:** decided (Thomas, 2026-12-03, of 2 to 4: "The
-   rest seem fine"): kept as a label for the first step only, so views
-   show what was typed until they can make readable code from Low Stack
-   and its labels. The text kept goes stale at the first rename, since the
-   code does not change and the text does not follow, so views made from
-   Low Stack and labels come before renaming does.
+   rest seem fine"): kept as a label for the first step only, until views
+   could make readable code from Low Stack and its labels, as the text
+   kept would go stale at the first rename. Changed (Thomas, 2026-12-03,
+   of keeping the text and taking the names out of it, or writing the
+   text from the code: "2, go ahead"): the text stays, without the names
+   of the store's words, which are put back from where each word is now
+   (section 14). The text from the code waits for code that comes with
+   no text.
 3. **On disk:** decided: one file per store, written whole at each save,
    to begin; a directory of packs when stores grow large.
 4. **Git:** decided: the text export is kept in git beside the store, for
@@ -242,8 +247,7 @@ namespace's interface is the hash of the entries it exports.
    namespace's words.
 4. **Built** (section 13). Saves kept, undo across sessions, and what
    changed between two saves.
-5. Renaming and moving words, labels only, once views are made from Low
-   Stack and its labels.
+5. **Built** (section 14). Renaming and moving words, labels only.
 
 ## 10. The first step, as built
 
@@ -280,7 +284,7 @@ march8 store check FILE         each clause's code is march8's Low Stack
   the `--` lines just above it; and each name it applies, as written. The
   names of inputs are not yet labels of their own: the reader has made
   them letters before the store sees them, so they are kept only in the
-  text, until views are made from Low Stack (step 5).
+  text (step 5 took the names of words out of it, section 14).
 - **The root** holds the program's namespaces as maps, its words by their
   paths; `order#`, its words where each first appears, comments standing on
   their own, blank lines, and `main`; and `core#`, the identity of the core
@@ -451,5 +455,51 @@ Not yet:
   restored from there.
 - **A save's message**, a line saying why, as a commit's.
 
-Next: step 5, renaming and moving words as labels only, once views are
-made from Low Stack and its labels.
+## 14. Renaming and moving words
+
+Built 2026-12-03, at Thomas's choice of keeping the text and taking the
+names out of it, over writing the text from the code (question 2):
+
+```
+march8 store rename STORE OLD NEW     renames OLD, or moves it, NEW a path
+```
+
+- **No clause keeps the name of a word of the store's.** A clause's text
+  is kept from after its word's name, each name of a word of the store's
+  taken out, and where it was. The store's namespaces are the table of
+  names: a path finds a word's hash, and a hash its path. A view, and
+  the text written out, puts each name back as the path the table has
+  for the word now. So a rename changes the word's entry and the order,
+  and no clause, and `store changes` says `1 renamed`.
+- **Each name is put back as it was written:** a word of the clause's own
+  namespace by its last part, wherever the clause is, so `pad` moved to
+  `fmt.pad` still applies itself as `pad` and `dotted` applies it as
+  `fmt.pad`; one written by an import, `sq` for `math.sq`, less the same
+  namespace; one written by its path, by its path.
+- **The core's words and march8's keep their names in the text,** as
+  they are not renamed in a store; so does a name that found nothing.
+- **A rename is refused if the text would read back as other code:**
+  the store written out is compiled again, and every word must have the
+  same code. Renaming a word to `length`, which the core has, would add
+  its clauses to the core's; moving `math.sq` out of `math` leaves
+  `math.quad` applying a word its namespace does not see.
+- **The page renames on a store:** the word's cell in the table edits
+  its name, and Enter renames it in the store, the text saved first, and
+  shows the text the store gives back.
+- **A store made before** keeps its text with its names in it, and
+  shows it as it was; saving it again takes them out.
+
+`lower.march` with `pad` renamed `padded`, by its cell in the page or by
+`store rename`: one entry changed, the text shows `padded` in its two
+clauses and in `dotted`, and the program compiles to the same code.
+
+Not yet:
+
+- **Names in imports and exports:** `[| math.sq |]` names a word as a
+  symbol, which a rename does not follow; one that would break is
+  refused.
+- **A name kept for the inputs** of a clause, apart from its text.
+- **Renaming a namespace** at once, all its words with it.
+
+The five first steps are built. Left from them: compiling only what
+changed, and errors pointing into the text (section 11).

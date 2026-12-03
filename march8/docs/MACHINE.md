@@ -1406,6 +1406,17 @@ once, as the server starts (`src/serve.rs`, the page `src/serve.html`).
 The page's font, Adwaita Mono, is march8's own, `GET /fonts/…`, cut to
 the characters March uses, under its licence, `src/fonts/LICENSE`.
 
+`march8 store add FILE STORE` keeps FILE as a store, one file, a
+merkle-champ pack (doc/design/STORE.md 10): each word a map entry under
+its namespace, each clause's code its Low Stack with every name it applies
+replaced by the identities of the words that name finds where the clause
+is defined, words that apply each other hashed as a group, and its text,
+comment and names as written kept beside it as labels; the code outside
+the clauses is the word `main`. `march8 store export STORE` writes it out
+as text, the file again; `march8 store check FILE` puts each clause's
+hashes back as the names of the words they are and compares that with
+march8's Low Stack (`src/store.rs`).
+
 ## Errors
 
 Errors are found while compiling, with the line and column of the word
@@ -1658,13 +1669,13 @@ repo's root.
   code. An instance keyed by its known inputs as well as its types, returning
   its known results as judgments, means exactly what inlining means, so the
   choice is only one of size and speed (2026-10-08).
-- **Definitions' identities.** A CID names compiled code: an instance, or a
+- **Compiling from the store.** A CID names compiled code: an instance, or a
   piece of top-level code, with names, types and inlined words gone. A
-  definition has no identity yet. Open: its signature and words as written,
-  families resolved where it is used; pinned, as Unison, each name resolved
-  when it is defined to the family as it is then, so a new clause makes new
-  identities; or modules pinning what they import. To decide with images and
-  modules (doc/design/TYPES.md, open question 2).
+  definition's identity is the store's (doc/design/STORE.md, decided and
+  its first step built 2026-12-03): pinned, as Unison, each name resolved
+  where it is defined to the family as it is then, so a new clause makes
+  new identities. march8 still compiles from text; running and compiling
+  from the store is STORE.md's step 2.
 - **OR between whole contexts.** A union is one slot's: `< num num >` takes
   an i64 and an f64 together, and `< i64 i64 >` or `< f64 f64 >` as one
   context is not built.

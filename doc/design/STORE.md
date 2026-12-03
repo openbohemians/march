@@ -1,6 +1,7 @@
 # The store
 
-*Draft, 2026-12-02, for Thomas to look over. Nothing here is built.*
+*Drafted 2026-12-02; its questions decided 2026-12-03 (section 8); the
+first step built 2026-12-03 (section 10).*
 
 Thomas, 2026-12-02: "One thing we have to do is move away from just seeing
 one file -- unless our programs are going to be all one file? Was that the
@@ -227,14 +228,91 @@ namespace's interface is the hash of the entries it exports.
 
 ## 9. First steps
 
-1. `march8 store add` and `store export`: `lower.march` into a store and
-   back out, each clause's names replaced by the hashes of what they find,
-   cycles hashed as groups. Tests: the export read back gives the same
-   root identity, and each clause's code, its hashes put back as names, is
-   march8's Low Stack for it.
+1. **Built** (section 10). `march8 store add` and `store export`:
+   `lower.march` into a store and back out, each clause's names replaced
+   by the hashes of what they find, cycles hashed as groups. Tests: the
+   export read back gives the same root identity, and each clause's code,
+   its hashes put back as names, is march8's Low Stack for it.
 2. `march8 run STORE`, and compiling a namespace from the store.
 3. `march8 serve STORE`: the table writes into the store, and the left
    table lists every namespace's words.
 4. Saves kept, undo across sessions, and what changed between two saves.
 5. Renaming and moving words, labels only, once views are made from Low
    Stack and its labels.
+
+## 10. The first step, as built
+
+Built 2026-12-03, `march8/src/store.rs`:
+
+```
+march8 store add FILE STORE     makes STORE, one file, from FILE
+march8 store export STORE       writes it out as text
+march8 store check FILE         each clause's code is march8's Low Stack
+```
+
+- **A clause's code** is its Low Stack on one line, from after the word's
+  name to its `;`, each name it applies written as the words that name
+  finds where the clause is defined, in the order they are tried: `#` and
+  the identity of a word in the store or the core; `=` and a fixed name,
+  for a primitive or a type march8 builds in; `^` and a place, for a word
+  of the clause's own group. `sign: < i64 [ n | n 0 gt ] ? >. drop 1 ;`
+  is kept as
+
+  ```
+  [ [ @{#4c6c0f…} . [ a @{=core.var#} . 0 int# ! @{#44a6db…} . ] ? ] sig# ! . @{=core.drop} . 1 int# ! ] ;
+  ```
+
+  where `#4c6c0f…` is the core's `i64` and `#44a6db…` the core's `gt`, each
+  a word with clauses in `core.march`, and `drop` a primitive. A name
+  that finds a word of the program and the core's word of the same name
+  holds both, `@{#… #…}`: the family as section 4 has it.
+- **A word's identity** is the hash of its clauses' codes, in the order
+  they are tried. **A group,** words that apply each other or a word that
+  applies itself, is hashed as one: its members ordered by their code
+  with the group's own references left out, so names do not decide the
+  order; each member's identity is the group's and its place in it.
+- **Labels:** each clause's text as written, with a comment after its `;`;
+  the `--` lines just above it; and each name it applies, as written. The
+  names of inputs are not yet labels of their own: the reader has made
+  them letters before the store sees them, so they are kept only in the
+  text, until views are made from Low Stack (step 5).
+- **The root** holds the program's namespaces as maps, its words by their
+  paths; `order#`, its words where each first appears, comments standing on
+  their own, blank lines, and `main`; and `core#`, the identity of the core
+  it was made with. The code outside the clauses is the word `main` (VIEWS.md
+  10); a program that defines a word `main` is refused for now. The core's
+  words are hashed but not kept.
+- **The tests** (`cargo test store`): `lower.march`'s export is the file,
+  byte for byte, and read back gives the same root identity; saved and
+  loaded, it is the same; each of its 269 clauses, its hashes put back as
+  the names of the words they are found to be in the store, is march8's
+  expanded Low Stack for it; renaming a word changes no code; a change to a
+  word changes the code of a word that applies it; two words that apply
+  each other keep their identities when renamed and defined in the other
+  order; and namespaces, comments and `main` keep their places.
+
+What `lower.march` showed (34 KB of text, a 292 KB store):
+
+- 1,604 references by hash, 11 of them finding two words; 954 by fixed
+  name, `drop`, `swap`, `var#` and the like; 16 groups, each a word that
+  applies itself. No two words of it apply each other.
+- Its 8 types and records, `tok`, `lab`, `parse` and others, have no
+  clauses: each definition is kept as a clause, which is how 261 clauses
+  in the table are 269 in the store.
+- **Names a rule makes,** `or^5` and `or^7` (the core's `power#`), find no
+  word, so they are kept by name, `@{?or^5}`, and looked up when applied.
+  Pinning them means the reference holding the rule's identity. Open.
+- **A type named in a signature is pinned through its conversions:**
+  `i64` is the core's word `i64`, whose clauses convert to it (`i64: <
+  int# >. …`, `i64: < string >. …`), so a conversion added to it changes
+  every word whose signature names `i64`. That is the chain doing its job
+  (TYPES.md 3.18 makes conversions the type's own), but it carries further
+  than a type's meaning changes.
+- **Two words alike but for which of them they apply,** `a: b ;` and
+  `b: a ;`, cannot be told apart by code, so their names decide which gets
+  which identity. Unison has the same case; it changes nothing they mean.
+- **The text comes out word by word:** a word's clauses are written
+  together, where its first was, so a file that interleaves two words'
+  clauses comes back out with them gathered. `lower.march` does not.
+
+Next: step 2, `march8 run STORE` and compiling from the store.

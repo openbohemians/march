@@ -1123,6 +1123,44 @@ fn definition(toks: &[Token], i: usize) -> Option<usize> {
     semicolon.then_some(j)
 }
 
+/// Each definition at a source's top level, outside any bracket: its name,
+/// where it starts and where its `;` is (doc/design/STORE.md). Rules and
+/// `import#` and `export#` are among them.
+pub fn definition_spans(toks: &[Token]) -> Vec<(Rc<str>, usize, usize)> {
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        match &toks[i].tok {
+            Tok::Open(_) => i = matching(toks, i) + 1,
+            Tok::Name(n)
+                if names(n)
+                    && !toks
+                        .get(i + 1)
+                        .is_some_and(|t| matches!(t.tok, Tok::Apply | Tok::Test)) =>
+            {
+                match definition(toks, i) {
+                    Some(end) => {
+                        spans.push((n.clone(), i, end));
+                        i = end + 2;
+                    }
+                    None => i += 1,
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    spans
+}
+
+/// Whether the token at `i` is a name applied that names a word, as
+/// expanding makes such a name its path.
+pub fn applies_word(toks: &[Token], i: usize) -> bool {
+    matches!(&toks[i].tok, Tok::Name(n) if names(n))
+        && toks
+            .get(i + 1)
+            .is_some_and(|t| matches!(t.tok, Tok::Apply | Tok::Test))
+}
+
 /// The words a source defines, by their names. A map's entries, `{ n: 0 ;
 /// }`, a record type's fields among them, are its keys, not words.
 fn definitions(toks: &[Token]) -> impl Iterator<Item = Rc<str>> + '_ {
@@ -2232,6 +2270,53 @@ impl Stage {
             at = r.end;
         }
         self.run(&toks[at..])
+    }
+
+    // ---- For the store (doc/design/STORE.md) ----
+
+    /// A source's tokens expanded as running it expanded them, each name it
+    /// applies made its path, its definitions known: the core's own source
+    /// where `core` is set. Run after the source, so its imports are set.
+    pub fn expanded_source(&mut self, toks: &[Token], core: bool) -> Result<Vec<Token>> {
+        let was = std::mem::replace(&mut self.core, core);
+        self.pending = definitions(toks).map(|n| self.defined(&n)).collect();
+        let r = self.expand(toks, self.home());
+        self.pending.clear();
+        self.core = was;
+        r
+    }
+
+    /// The word a definition's name defines: the root's, as written, or
+    /// the core's, under `core.`.
+    pub fn defined_path(&mut self, name: &Rc<str>, core: bool) -> Rc<str> {
+        let was = std::mem::replace(&mut self.core, core);
+        let path = self.defined(name);
+        self.core = was;
+        path
+    }
+
+    /// Where each of a word's clauses is defined, in the order they are
+    /// tried; none for a word with no clauses, a primitive or a type.
+    pub fn clause_places(&self, path: &str) -> Vec<Pos> {
+        self.words
+            .get(path)
+            .map(|w| w.clauses.iter().map(|c| c.at).collect())
+            .unwrap_or_default()
+    }
+
+    /// The words a path applied finds, in the order they are tried: its
+    /// own, then those found after it, its imports' and the core's.
+    pub fn found_words(&self, path: &str) -> Vec<Rc<str>> {
+        let mut found: Vec<Rc<str>> = Vec::new();
+        if let Some((p, _)) = self.words.get_key_value(path) {
+            found.push(p.clone());
+        }
+        for p in self.after(path) {
+            if self.words.contains_key(&p) && !found.contains(&p) {
+                found.push(p);
+            }
+        }
+        found
     }
 
     // ---- Expansion (doc/design/SYMBOLIC-FORTH.md 16) ----

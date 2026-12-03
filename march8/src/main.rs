@@ -73,6 +73,15 @@ const USAGE: &str =
                               when each applies and what it does
        march8 serve FILE      serves a page at 127.0.0.1 for writing FILE, its views beside
                               it as it is typed; --port N, 8484 if not given
+       march8 store add FILE STORE
+                              makes STORE, one file, from FILE: each clause's code with the
+                              names it applies replaced by what they find, its text and
+                              comment beside it; prints the store's identity
+       march8 store export STORE
+                              writes STORE out as text, its words in their order
+       march8 store check FILE
+                              checks that each clause's code in FILE's store, its names put
+                              back, is march8's Low Stack for it
        FILE                   High Stack, or Low Stack if it ends in `.s4`
        --symbolic             reads the sources after it as Low Stack";
 
@@ -89,6 +98,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)?;
         let toks = march8::read::read(&source, &march8::symbols::Symbols::standard())?;
         println!("{}", march8::read::lower(&toks));
+        return Ok(());
+    }
+    // A program kept as a store (doc/design/STORE.md).
+    if args.peek().map(String::as_str) == Some("store") {
+        args.next();
+        let rest: Vec<String> = args.collect();
+        let usage = "usage: march8 store add FILE STORE | export STORE | check FILE";
+        let hex = |id: [u8; 32]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        match rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["add", file, store] => {
+                let src = std::fs::read_to_string(file)?;
+                let st = march8::store::build(&src)?;
+                st.save(std::path::Path::new(store))?;
+                println!("{} words, {}", st.words().len(), hex(st.identity()));
+            }
+            ["export", store] => {
+                let st = march8::store::Store::load(std::path::Path::new(store))?;
+                print!("{}", st.export(true));
+            }
+            ["check", file] => {
+                let src = std::fs::read_to_string(file)?;
+                let n = march8::store::verify(&src)?;
+                println!("{n} clauses: each code is march8's Low Stack for it");
+            }
+            _ => return Err(usage.into()),
+        }
         return Ok(());
     }
     // Each clause the source defines, the types on the stack after each

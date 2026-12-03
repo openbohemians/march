@@ -11,6 +11,7 @@ pub mod read;
 pub mod serve;
 pub mod show;
 pub mod stage;
+pub mod store;
 pub mod symbols;
 pub mod types;
 

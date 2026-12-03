@@ -1,11 +1,14 @@
 //! `march8 serve`: a page for writing March with its views beside it
 //! (doc/design/VIEWS.md 6). It serves one file, at 127.0.0.1 only: the
-//! page, the file, the views of what is typed, and saving it.
+//! page, the file, the views of what is typed, and saving it. A file whose
+//! name ends in `.store` is a store (doc/design/STORE.md 12): the page is
+//! given its text, and what is saved is read back into the store.
 
 use crate::Session;
 use crate::error::Pos;
 use crate::show::{self, Steps, Table};
 use crate::stage::namespace_of;
+use crate::store::{self, Store};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -97,12 +100,9 @@ fn answer(stream: &mut TcpStream, path: &str, core: &str) -> std::io::Result<()>
     let body = String::from_utf8_lossy(&body);
     match (method, target) {
         ("GET", "/") => reply(stream, "200 OK", "text/html; charset=utf-8", PAGE),
-        ("GET", "/source") => {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
-            let json = format!("{{\"path\":{},\"text\":{}}}", quote(path), quote(&text));
-            reply(stream, "200 OK", "application/json", &json)
-        }
+        ("GET", "/source") => reply(stream, "200 OK", "application/json", source(path)),
         ("POST", "/views") => reply(stream, "200 OK", "application/json", views(&body)),
+        ("POST", "/save") => reply(stream, "200 OK", "application/json", save(path, &body)),
         ("GET", "/core") => reply(stream, "200 OK", "application/json", core),
         ("GET", target) if target.starts_with("/fonts/") => match font(target) {
             Some(bytes) => reply(stream, "200 OK", "font/woff", bytes),
@@ -127,6 +127,67 @@ fn reply(
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+fn is_store(path: &str) -> bool {
+    path.ends_with(".store")
+}
+
+fn hex(id: [u8; 32]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The text the page is given, as JSON, with the path it is from: a
+/// file's, or a store's written out, with the store's identity. A file or
+/// store not there yet is empty, made when first saved.
+pub fn source(path: &str) -> String {
+    let (text, id) = if is_store(path) && std::path::Path::new(path).exists() {
+        match Store::load(std::path::Path::new(path)) {
+            Ok(st) => (st.export(true), quote(&hex(st.identity()))),
+            Err(e) => {
+                let e = format!("not read: {e}");
+                return format!("{{\"path\":{},\"error\":{}}}", quote(path), quote(&e));
+            }
+        }
+    } else {
+        (
+            std::fs::read_to_string(path).unwrap_or_default(),
+            "null".into(),
+        )
+    };
+    format!(
+        "{{\"path\":{},\"text\":{},\"store\":{id}}}",
+        quote(path),
+        quote(&text)
+    )
+}
+
+/// Saves the page's text, and answers as JSON whether it did. A file is
+/// written as it is. A store is made from the text and written over the
+/// old, only if the text compiles: the answer then has the store written
+/// out again, which the page shows, since the store keeps words and their
+/// order, not every blank line, and the store's new identity.
+pub fn save(path: &str, text: &str) -> String {
+    let refused = |e: String| format!("{{\"saved\":false,\"error\":{}}}", quote(&e));
+    if !is_store(path) {
+        return match std::fs::write(path, text) {
+            Ok(()) => "{\"saved\":true}".into(),
+            Err(e) => refused(e.to_string()),
+        };
+    }
+    let made = std::panic::catch_unwind(|| store::build(text).map_err(|e| e.to_string()));
+    match made {
+        Ok(Ok(st)) => match st.save(std::path::Path::new(path)) {
+            Ok(()) => format!(
+                "{{\"saved\":true,\"text\":{},\"store\":{}}}",
+                quote(&st.export(true)),
+                quote(&hex(st.identity()))
+            ),
+            Err(e) => refused(e.to_string()),
+        },
+        Ok(Err(e)) => refused(e),
+        Err(_) => refused("march8 panicked: a bug in march8".into()),
+    }
 }
 
 /// The views of source, as JSON: each clause's steps, each word's table,

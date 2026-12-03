@@ -72,7 +72,8 @@ const USAGE: &str =
        march8 table           shows each word defined in stdin as a table of its clauses,
                               when each applies and what it does
        march8 serve FILE      serves a page at 127.0.0.1 for writing FILE, its views beside
-                              it as it is typed; --port N, 8484 if not given
+                              it as it is typed; --port N, 8484 if not given; a FILE
+                              ending in `.store` is a store, saved only when it compiles
        march8 store add FILE STORE
                               makes STORE, one file, from FILE: each clause's code with the
                               names it applies replaced by what they find, its text and

@@ -313,3 +313,42 @@ fn a_s4_file_is_low_stack() {
     std::fs::write(&path, &low).unwrap();
     assert_ne!(march8(&[path.to_str().unwrap()], ""), high);
 }
+
+#[test]
+fn serve_saves_a_file_and_a_store() {
+    // Ctrl-S on the page: a file written as typed; a store made from the
+    // text, only if it compiles, and given back written out
+    // (doc/design/STORE.md 12).
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let file = dir.join("saved.march");
+    let file = file.to_str().unwrap();
+    assert_eq!(
+        march8::serve::save(file, "sq: dup * ;\n"),
+        "{\"saved\":true}"
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "sq: dup * ;\n");
+    assert!(march8::serve::source(file).contains("\"text\":\"sq: dup * ;\\n\",\"store\":null"));
+
+    let path = dir.join("saved.store");
+    let _ = std::fs::remove_file(&path);
+    let store = path.to_str().unwrap();
+    // A store not there yet is empty, and made when first saved.
+    assert!(march8::serve::source(store).contains("\"text\":\"\",\"store\":null"));
+    let text = "sq: dup * ;\n\n\n3 sq\n";
+    let json = march8::serve::save(store, text);
+    let st = march8::store::Store::load(&path).unwrap();
+    let id: String = st.identity().iter().map(|b| format!("{b:02x}")).collect();
+    // Two blank lines kept as one: the store keeps words and their order.
+    assert_eq!(
+        json,
+        format!("{{\"saved\":true,\"text\":\"sq: dup * ;\\n\\n3 sq\\n\",\"store\":\"{id}\"}}")
+    );
+    assert!(march8::serve::source(store).contains(&format!("\"store\":\"{id}\"")));
+    // Text that does not compile leaves the store as it was.
+    let json = march8::serve::save(store, "bad: < i64 >. \"a\" + ;\n");
+    assert!(json.starts_with("{\"saved\":false,\"error\":"), "{json}");
+    assert_eq!(
+        march8::store::Store::load(&path).unwrap().identity(),
+        st.identity()
+    );
+}

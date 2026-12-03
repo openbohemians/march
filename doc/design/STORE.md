@@ -1,8 +1,9 @@
 # The store
 
 *Drafted 2026-12-02; its questions decided 2026-12-03 (section 8); the
-first step built 2026-12-03 (section 10), and the second but for
-compiling only what changed (section 11).*
+first step built 2026-12-03 (section 10), the second but for compiling
+only what changed (section 11), and the third with the whole store as
+one text (section 12).*
 
 Thomas, 2026-12-02: "One thing we have to do is move away from just seeing
 one file -- unless our programs are going to be all one file? Was that the
@@ -236,8 +237,9 @@ namespace's interface is the hash of the entries it exports.
    its hashes put back as names, is march8's Low Stack for it.
 2. **Built, but for compiling only what changed** (section 11). `march8
    run STORE`, and compiling a namespace from the store.
-3. `march8 serve STORE`: the table writes into the store, and the left
-   table lists every namespace's words.
+3. **Built, with the whole store as one text** (section 12). `march8 serve
+   STORE`: the table writes into the store, and the left table lists every
+   namespace's words.
 4. Saves kept, undo across sessions, and what changed between two saves.
 5. Renaming and moving words, labels only, once views are made from Low
    Stack and its labels.
@@ -352,4 +354,37 @@ Not yet:
   as, not into text.
 - **A namespace compiled alone,** without the rest of the store.
 
-Next: step 3, `march8 serve STORE`.
+## 12. The page on a store
+
+Built 2026-12-03: `march8 serve FILE.store` (a store not there yet is
+made when first saved).
+
+- **The page is given the store written out,** its text as `store export`
+  writes it, and works on it as on a file: the views, the table's edits,
+  adding and moving rows. The left table lists every word in the text,
+  which is every namespace's in the store.
+- **Saving reads the text back into the store,** making a new root, and
+  writes the store over the old one. The status line shows the store's
+  identity, the first eight figures, all of it on hover: `store b219f8ec`
+  for `lower.march` as it is.
+- **Only text that compiles is saved** into a store, as Unison adds only
+  what typechecks; otherwise the page says why and keeps the text, still
+  marked modified. A file is still saved as it is.
+- **The page shows the store's text after saving,** since the store keeps
+  words and their order, not every blank line: two blank lines come back
+  as one, a word's clauses together. The change is made as the table's
+  edits are, an edit in the page that can be undone.
+
+Not yet:
+
+- **The namespace the cursor is in as the text** (section 5): the page
+  shows the whole store as one text.
+- **Each edit in the table making a new root** of its own: the store
+  changes when the page is saved.
+
+While building this, saving a file was found broken since 87c52f9
+(2026-12-02): a change to the page's fonts had taken the save route with
+it, and Ctrl-S failed silently. Restored.
+
+Next: step 4, saves kept, undo across sessions, and what changed between
+two saves.

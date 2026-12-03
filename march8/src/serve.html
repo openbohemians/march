@@ -269,6 +269,8 @@ const gutter = document.getElementById("gutter");
 const viewsEl = document.getElementById("views");
 const wordsEl = document.getElementById("words");
 const stateEl = document.getElementById("state");
+// A store's identity, as last saved, and why saving is refused, if it is.
+let storeId = null, unsaved = null;
 let data = null, saved = "", seq = 0, timer = null, checking = false, lines = 0, listed = null, shown = null;
 // Which middle panel: the views as built first, or the form, a copy of
 // them to try editing a clause's context in (doc/design/VIEWS.md 7).
@@ -352,7 +354,8 @@ function state() {
   stateEl.innerHTML =
     `${checking ? "checking · " : ""}` +
     (err ? `<span class="bad">error</span> · ` : data ? "ok · " : "") +
-    `<b>${mod ? "modified" : "saved"}</b> · line ${l}, col ${c}`;
+    `<b>${mod ? "modified" : "saved"}</b> · line ${l}, col ${c}` +
+    (storeId ? ` · <span title="the store's identity: ${storeId}">store ${storeId.slice(0, 8)}</span>` : "");
 }
 
 async function load() {
@@ -363,7 +366,13 @@ async function load() {
   fileName = j.path.split("/").pop();
   document.title = fileName + " · march8";
   fetch("/core").then(r => r.json()).then(j => { core = j; listed = null; render(); }).catch(() => {});
-  ed.value = j.text;
+  // A store that cannot be read is not saved over.
+  if (j.error) {
+    unsaved = j.error;
+    alert(j.error);
+  }
+  storeId = j.store || null;
+  ed.value = j.text || "";
   // The cursor at the top, as a file opens, not at its end.
   ed.setSelectionRange(0, 0);
   ed.scrollTop = 0;
@@ -397,11 +406,22 @@ async function check() {
 }
 
 async function save() {
+  if (unsaved) return alert("Not saved: " + unsaved);
   const text = ed.value;
-  const r = await fetch("/save", { method: "POST", body: text });
-  const j = await r.json();
-  if (j.saved) saved = text;
-  else alert("Not saved: " + j.error);
+  let j;
+  try {
+    j = await (await fetch("/save", { method: "POST", body: text })).json();
+  } catch (e) {
+    j = { saved: false, error: "march8 serve is not answering: " + e };
+  }
+  if (j.saved) {
+    // A store gives back its text written out, which keeps words and their
+    // order, not every blank line: shown, unless typed over meanwhile.
+    if (j.text !== undefined && j.text !== text && ed.value === text)
+      write(0, text.length, j.text, Math.min(ed.selectionStart, j.text.length));
+    saved = j.text ?? text;
+    if (j.store) storeId = j.store;
+  } else alert("Not saved: " + j.error);
   state();
 }
 

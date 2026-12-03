@@ -1419,7 +1419,9 @@ march8's Low Stack (`src/store.rs`). `march8 FILE.store` runs a store as
 its file would run (STORE.md 11): the program read from the code alone,
 each name put back from its hashes and checked to find exactly the words
 they pin, then `main` run; `march8 store lower STORE` writes that
-program.
+program. `march8 serve FILE.store` serves the page on a store (STORE.md
+12): the page given its text, and saving read back into the store, only
+if it compiles, the store's identity shown.
 
 ## Errors
 

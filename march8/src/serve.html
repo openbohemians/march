@@ -713,11 +713,13 @@ function mainSpans() {
 // takes as written, its condition as the form's when, its body, each that
 // uses the names beginning with `|`, and the comment above it. The names
 // are its condition's, if one bracket names its inputs, or else its body's,
-// if it is one such bracket.
+// if it is one such bracket. A check that ends the body, what it leaves,
+// is the leaves column's, not the body's: kept as written, `outs`, to be
+// written back after it.
 function cellsOf(k, lines) {
   const guards = k.sig ? k.sig.guards : [];
   const g = guards.length === 1 ? named(guards[0], "?") : null;
-  const body = bodyIn(k.text);
+  const { body, outs } = outsOf(bodyIn(k.text));
   const b = named(body, ".");
   const names = g ? g.names : b ? b.names : [];
   const uses = x => !!x && x.names.join(" ") === names.join(" ");
@@ -728,7 +730,28 @@ function cellsOf(k, lines) {
     body: uses(b) ? `| ${b.inner}` : body,
     comment: lines ? commentAbove(lines, k.at[0]).text : "",
     used: { context: uses(g), body: uses(b) },
+    outs,
   };
+}
+
+// A body's last check, `< string >.`, what it leaves (SYMBOLIC-FORTH.md:
+// a body's first check is its inputs, its last its outputs): the body
+// without it, and the check as written with the space before it; or the
+// body as it is and no check.
+function outsOf(body) {
+  const ws = [...wordsIn(body)], words = ws.map(w => w[2]), n = ws.length;
+  if (n < 2 || words[n - 1] !== ">.") return { body, outs: "" };
+  let depth = 0;
+  for (let i = 0; i < n; i++) {
+    const w = words[i];
+    if (depth === 0 && w === "<" && closing(words, i) === n - 1) {
+      const head = body.slice(0, ws[i][0]).trimEnd();
+      return { body: head, outs: body.slice(head.length) };
+    }
+    if (opens(w)) depth++;
+    else if (closes(w)) depth--;
+  }
+  return { body, outs: "" };
 }
 
 // Every clause written in the text now, by its key, its word and its place
@@ -1520,7 +1543,9 @@ function saveCell(key, col, text) {
     const uses = t => t.startsWith("|");
     const raw = !!(k.sig && k.sig.guards.length > 1);
     const when = uses(v.context) ? `[ ${names.join(" ")} | ${v.context.slice(1).trim()} ] ?` : guardText(v.context, raw);
-    const body = uses(v.body) ? `[ ${names.join(" ")} | ${v.body.slice(1).trim()} ] .` : v.body;
+    const said = uses(v.body) ? `[ ${names.join(" ")} | ${v.body.slice(1).trim()} ] .` : v.body;
+    const outs = v.outs || "";
+    const body = !outs ? said : said ? said + outs : outs.trim();
     const sigChanged = col === "takes" || col === "context" || (col === "names" && uses(v.context));
     const bodyChanged = col === "body" || (col === "names" && uses(v.body));
     if (uses(v.context) || uses(v.body)) pending.delete(key);

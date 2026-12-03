@@ -392,7 +392,11 @@ for inspecting map data later)."
   the table writes the text, as the form does (section 7).
 - **The columns:** word, names, takes, context, leaves, body, comment.
   The body is on the right. Leaves are as the check finds them, not
-  typed, as in the form.
+  typed, as in the form. A check that ends a body, what it leaves,
+  `[ parts sep | … ] . < string >.`, is the leaves column's: the body
+  cell does not show it, and it is kept as written when the body is
+  (Thomas, 2026-12-03, of `join`'s body cell, which showed it and its
+  names: "Why are the names still there? And the return type too?").
 - **The names have a column of their own.** Thomas: "you make clear
   that naming them is just as important as typing them. so the names I
   think get their own column, and if they are used as local vars, well

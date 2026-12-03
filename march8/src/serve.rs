@@ -14,6 +14,31 @@ use std::time::Duration;
 /// The page, in the binary so nothing needs hosting.
 const PAGE: &str = include_str!("serve.html");
 
+/// The page's font, Adwaita Mono, from GNOME's adwaita-fonts 51.0 under the
+/// SIL Open Font License (fonts/LICENSE), cut to the characters March uses:
+/// `pyftsubset AdwaitaMono-Regular.ttf --flavor=woff --layout-features='*'
+/// --unicodes=U+0020-007E,U+00A0-017F,U+0370-03FF,U+2000-206F,U+2070-209F,
+/// U+20A0-20CF,U+2100-214F,U+2190-21FF,U+2200-22FF,U+2300-23FF,U+2500-257F,
+/// U+25A0-25FF,U+27C0-27EF,U+FFFD`, and the same for Bold.
+const FONTS: [(&str, &[u8]); 2] = [
+    (
+        "/fonts/AdwaitaMono-Regular.woff",
+        include_bytes!("fonts/AdwaitaMono-Regular.woff"),
+    ),
+    (
+        "/fonts/AdwaitaMono-Bold.woff",
+        include_bytes!("fonts/AdwaitaMono-Bold.woff"),
+    ),
+];
+
+/// The font at `path`, if it is one of the page's.
+pub fn font(path: &str) -> Option<&'static [u8]> {
+    FONTS
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, bytes)| *bytes)
+}
+
 /// Requests read at most, so a stray one cannot fill memory.
 const BODY: usize = 16 << 20;
 
@@ -77,27 +102,30 @@ fn answer(stream: &mut TcpStream, path: &str, core: &str) -> std::io::Result<()>
             let json = format!("{{\"path\":{},\"text\":{}}}", quote(path), quote(&text));
             reply(stream, "200 OK", "application/json", &json)
         }
-        ("POST", "/views") => reply(stream, "200 OK", "application/json", &views(&body)),
+        ("POST", "/views") => reply(stream, "200 OK", "application/json", views(&body)),
         ("GET", "/core") => reply(stream, "200 OK", "application/json", core),
-        ("POST", "/save") => match std::fs::write(path, body.as_bytes()) {
-            Ok(()) => reply(stream, "200 OK", "application/json", "{\"saved\":true}"),
-            Err(e) => {
-                let json = format!("{{\"saved\":false,\"error\":{}}}", quote(&e.to_string()));
-                reply(stream, "500 Error", "application/json", &json)
-            }
+        ("GET", target) if target.starts_with("/fonts/") => match font(target) {
+            Some(bytes) => reply(stream, "200 OK", "font/woff", bytes),
+            None => reply(stream, "404 Not Found", "text/plain", "no such font"),
         },
         _ => reply(stream, "404 Not Found", "text/plain", "no such page"),
     }
 }
 
-fn reply(stream: &mut TcpStream, status: &str, kind: &str, body: &str) -> std::io::Result<()> {
+fn reply(
+    stream: &mut TcpStream,
+    status: &str,
+    kind: &str,
+    body: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let body = body.as_ref();
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes())?;
-    stream.write_all(body.as_bytes())?;
+    stream.write_all(body)?;
     stream.flush()
 }
 

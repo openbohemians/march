@@ -214,7 +214,7 @@ words body (code)"):
   that can be undone there; what was not changed is left as written, its
   spacing and lines with it. In the body, Shift-Enter is a new line.
   Escape puts the fields back; one changed and not yet written is marked.
-- **The text stays the truth** until there is a store (section 10): the
+- **The text stays the truth** until there is a store (section 11): the
   form is a second way in, writing into the text, and the views follow
   it as they follow typing.
 - A when of one word ending in `?`, `negative?`, is written as it is;
@@ -335,17 +335,25 @@ Built 2026-12-02, in place of the tree:
 - **"by word", "by context", "by takes", "by leaves"** puts that column
   first and groups the rows by it: the groups in the order first
   defined, blank last, the rows of each as defined, its value written
-  once, a rule above each group. The choice is kept.
+  once, its cell open down to the next group. The choice is kept.
+- **The table is ruled as the page's other tables,** lines between the
+  columns and the rows, the header shaded (Thomas, 2026-12-02: "why did
+  you change the table style so much? No vertical lines, no header
+  bg").
 - **Takes or leaves nothing reads "none";** blank is not known where
   the clause is defined, as for a clause with no signature, which is
   checked where it is applied.
-- **"main | core" chooses whose words,** the program's or the core's,
-  and shows that namespace's page in the middle. A row of the program
+- **"main | core" chooses whose words,** the program's or the core's;
+  the middle stays as it is, and back on main it follows the cursor
+  again. A row of the program
   puts the cursor on its clause, and the row the cursor is in is
   marked; a row of the core shows that core word. A word's path is its
   name, `math.sq`, and the namespaces are reached by the path above a
   word's name. A clause whose check fails is red.
-- **A namespace's page lists its words by word,** as in section 8.
+- **A namespace's page no longer lists its words;** the table does
+  (Thomas, 2026-12-02: "the main link still brings up the other table
+  in the middle pane, which makes no sense any more"). It keeps its
+  imports, exports and namespaces.
 - **"Hide code" hides the code,** so the table has room (Thomas,
   2026-12-02: "We should make a toggle for hiding the source code, so the
   table then has room to stretch out"). The table and the word's page
@@ -369,16 +377,115 @@ Down'              step   i64 sym   int#
 
 The tree comes back once the table works.
 
-## 10. Next
+## 10. The table as the editor
 
-1. Where a name in a body resolves: the word's own namespace, an import,
+Decided 2026-12-02. Thomas: "I have part of it figured. Text files are
+too liberal, forms too coarse. So we use the table, add the instruction
+body to the right side of the table, and make the table *editable*.
+Then you have your whole program and we don't need syntactic dividers.
+We can keep a map/tree view as well (in fact we will need the same thing
+for inspecting map data later)."
+
+- **A row is a clause, and its cells are edited.** The dividers, `:`,
+  `< >.` and `;`, are the edges of the cells. Until there is a store
+  the table writes the text, as the form does (section 7).
+- **The columns:** word, names, takes, context, leaves, body, comment.
+  The body is on the right. Leaves are as the check finds them, not
+  typed, as in the form.
+- **The names have a column of their own.** Thomas: "you make clear
+  that naming them is just as important as typing them. so the names I
+  think get their own column, and if they are used as local vars, well
+  that is a boolean switch I guess -- not sure how we would handle that
+  in the table exactly." Naming is optional (Thomas: "You don't *have*
+  to name them (perhaps if they are obvious). Of course you do if using
+  them as local vars."). A cell that uses the names begins with the bar,
+  `| lo hi gt`, as a bracket that names its inputs writes them before a
+  lone `|` (SYMBOLIC-FORTH.md 6.31); the names are its column's, and the
+  text gets `[ text lo hi | lo hi gt ] ?`. The bar is per cell, a
+  condition often using the names where the body is stack code, and
+  marked, not guessed, as a name may be a word's name and hide it. A
+  name no cell uses has no place in today's text, a signature naming
+  nothing (6.31); it is kept once there is a store, and until then only
+  where a cell uses it.
+- **The comments have a column,** each `--` line above a clause in its
+  row (Thomas: "a comments column, yes").
+- **By word, the rows are in the order defined,** the order march8 tries
+  a word's guarded clauses in (MACHINE.md). Other orders are for finding
+  and reading. Thomas: "Yes it should show that order, but one can
+  change the order for search and comprehension purposes, but you are
+  right that the natural order is the go to for ensuring order. -- It
+  would be nice if we didn't have order, but I am not sure we can get
+  away from it in any reasonable way."
+- **A long body shows its first line** and grows to its full height
+  while it is edited.
+- **The tree view stays,** of namespaces now and of a map's values later.
+- **What the program runs is its own row, `main`,** the code of a file
+  outside any clause, `io.stdin.read lowered toks' at letters render` at
+  the foot of `lower.march`. Thomas: "Do like c and define main() ? but
+  in our case something else?", and of a row named `main`, takes
+  nothing, body what the file runs, the root being main already: "main
+  is fine by me" (2026-12-02). Until there is a store it is the file's
+  code outside its clauses, so how a file runs does not change.
+- **The font is Adwaita Mono** (Thomas, 2026-12-02: "And we need a
+  better font", then, of six set side by side in the table, in
+  `lower.march` and in every character March's sources use beyond
+  ASCII: "Adwaita Mono"). The page had been getting Noto Sans Mono,
+  which has no `⋅`, `∑` or `∏` and draws `·` and `∙` alike, so the two
+  clauses of `dot-op` looked the same. march8 serves its own copy, cut
+  to the characters March uses, the one installed used first.
+- **A character beyond ASCII shows its code point on hover,** in the
+  table, the steps and a word's table: `· U+00B7`, `∙ U+2219`, as two
+  may look alike in any font.
+
+Built 2026-12-02, the first step (Thomas: "I want to get on to the
+editable table"):
+
+- **The seven columns,** the program's names, takes, context, body and
+  comment edited in place; the word and what it leaves not yet, nor the
+  core's. A press on a cell puts the cursor on its clause and the cell
+  in editing, all of what it says, on as many lines as it takes. Enter
+  or Tab writes it, Tab going on to the next cell and Shift-Tab back;
+  leaving it writes it; Escape puts it back; Shift-Enter is a new line
+  in a body or a comment. Each write is an edit in the code, so it is
+  undone there, and the views follow it.
+- **What a cell shows is what is edited:** takes as the signature
+  writes them, the condition as the form's when, `"·" eq` for
+  `[ "·" eq ] ?`, and the body as written, with its lines. A condition
+  or a body that is one bracket naming the clause's inputs shows `|` and
+  what follows the bar; the names are the condition's, or else the
+  body's. Written back unchanged, every one of `lower.march`'s 261
+  clauses is the text it was.
+- **What cannot be written turns red,** saying why, and nothing is
+  written: a `|` with no names, or names gone that a cell uses. Names
+  nothing uses yet are kept by the page, shown apart, until a cell
+  begins with `|`.
+- **The comment is the `--` lines just above the clause,** written back
+  in their place, and none if it is emptied.
+- **The table finds each clause in the text as it is,** by its word and
+  its place among the word's clauses, and so does the form, so that a
+  write holds while the views are behind the text, as they are while
+  it has an error.
+- **With the code hidden, the table has two thirds of the width,** and
+  its header stays in view.
+- **`main` is a row where its code is,** or last if the file has none;
+  it takes nothing. Its body is written in place of that code, or at
+  the end of the file if there was none, and emptied, is gone, with its
+  line; its comment is the `--` lines above it. Code outside the
+  clauses in more than one place is edited in the code, saying so.
+
+Not yet: the word edited, and rows added and moved.
+
+## 11. Next
+
+1. The table as the editor, section 10: the word edited, rows added
+   and moved.
+2. Where a name in a body resolves: the word's own namespace, an import,
    or the core.
-2. The steps inside a bracket applied where it is written, `[ … ] .`,
+3. The steps inside a bracket applied where it is written, `[ … ] .`,
    which most of `lower.march`'s bodies are.
-3. A clause with no signature viewed for inputs given, as it would be
+4. A clause with no signature viewed for inputs given, as it would be
    checked where applied.
-4. The store: words by the hash of their Low Stack, names as labels.
-5. More of a word in the form: the word edited as its table.
+5. The store: words by the hash of their Low Stack, names as labels.
 6. The middle as several views of the word, one at a time: its stack,
    its table, and maybe its syntax tree (Thomas, 2026-12-02).
 7. The tree of contexts again, once the table works.

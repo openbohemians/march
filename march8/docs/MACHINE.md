@@ -1389,15 +1389,20 @@ its word's table, following the text as it is typed; Ctrl-S saves.
 clause's inputs, when and body are fields, written into the text on
 Enter, and `+ word` and `+ context` add a word or a clause of one. On
 the left, a table of every clause, the program's or the core's
-(`main | core`): its word, its condition, what it takes and what it
-leaves, by any of the four (VIEWS.md 9); each clause is sent with its
-context, its inputs' types and its conditions, a value an input must
-equal and each test as written; `Hide code` gives the table the code's
-room. A namespace has a page of its imports, exports, words and
-namespaces, the first two fields in the form (VIEWS.md 8). Each request
-compiles the text in a fresh session; the core's views, `GET /core`, are
-made once, as the server starts (`src/serve.rs`, the page
-`src/serve.html`).
+(`main | core`): its word, the names of its inputs, what it takes, its
+condition, what it leaves, its body and the comment above it, and a row,
+`main`, for the code outside the clauses, what the file runs, by word,
+condition, takes or leaves (VIEWS.md 9); the program's names, takes,
+condition, body and comment are edited in place and written into the
+text, each clause found there by its word and its place among the
+word's (VIEWS.md 10). Each clause is sent with its context, its inputs'
+types and its conditions, a value an input must equal and each test as
+written; `Hide code` gives the table the code's room. A namespace has a page of its imports, exports and namespaces,
+the first two fields in the form (VIEWS.md 8). Each request compiles
+the text in a fresh session; the core's views, `GET /core`, are made
+once, as the server starts (`src/serve.rs`, the page `src/serve.html`).
+The page's font, Adwaita Mono, is march8's own, `GET /fonts/…`, cut to
+the characters March uses, under its licence, `src/fonts/LICENSE`.
 
 ## Errors
 

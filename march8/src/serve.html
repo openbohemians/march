@@ -5,11 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>march8 serve</title>
 <style>
+/* The code's font, Adwaita Mono (Thomas, 2026-12-02): the one installed,
+   or else march8's copy, cut to the characters March uses. */
+@font-face {
+  font-family: "Adwaita Mono"; font-weight: 100 500;
+  src: local("Adwaita Mono"), local("Adwaita-Mono"), url(/fonts/AdwaitaMono-Regular.woff) format("woff");
+}
+@font-face {
+  font-family: "Adwaita Mono"; font-weight: 600 900;
+  src: local("Adwaita Mono Bold"), local("Adwaita-Mono-Bold"), url(/fonts/AdwaitaMono-Bold.woff) format("woff");
+}
 :root {
   --bg: #f7f6f2; --panel: #ffffff; --fg: #1d1d1f; --muted: #6d6c70;
   --line: #e2dfd8; --accent: #2f62c8; --bad: #b8322a; --warn: #a86a12;
   --code: #f1efe9; --pick: #e8eefc; --cell-l: 89%; --cell-s: 55%; --rule: #cdc8bd;
-  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --mono: "Adwaita Mono", monospace;
   --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -58,7 +68,7 @@ main {
 /* The code hidden, the words table and the word's page share its room,
    the table the more. */
 body.no-code .editor { display: none; }
-body.no-code main { grid-template-columns: minmax(18em, 1.3fr) minmax(0, 1fr); }
+body.no-code main { grid-template-columns: minmax(18em, 2fr) minmax(0, 1fr); }
 /* Words, views, then the code on the right. */
 .editor { display: flex; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); order: 3; }
 .gutter, textarea { font: 13px/20px var(--mono); padding: 12px 0; margin: 0; }
@@ -194,29 +204,34 @@ body.form .add-word { display: inline-block; }
 .form-clause .family th, .form-clause .family td { border: 1px solid var(--rule); padding: 3px 10px; }
 .form-clause .family thead th { background: var(--code); }
 /* The words: a table of every clause, the program's or the core's, one
-   column first and the rows grouped by it, a rule above each group. */
+   column first and the rows grouped by it. Ruled as the other tables; a
+   group's value written once, its cell open down to the next group. */
 .words { overflow: auto; min-height: 0; padding: 12px 10px 32px; border-right: 1px solid var(--line); }
 .words .head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; }
 .words .quiet { margin: 0; }
-.clauses { border-collapse: collapse; width: 100%; table-layout: fixed; }
-.clauses col.word { width: 27%; }
-.clauses col.context { width: 31%; }
-.clauses col.takes { width: 23%; }
-.clauses col.leaves { width: 19%; }
-.clauses th {
-  font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; padding: 2px 8px;
-  border-bottom: 1px solid var(--rule);
-}
-.clauses td {
-  font: 13px/20px var(--mono); padding: 0 8px; white-space: pre; overflow: hidden;
-  text-overflow: ellipsis;
-}
-.clauses tbody tr { cursor: pointer; }
-.clauses tbody tr:hover td { color: var(--accent); }
-.clauses tr.first td { border-top: 1px solid var(--rule); }
+.clauses { width: 100%; margin-top: 0; table-layout: fixed; }
+.clauses col.col-word { width: 12%; }
+.clauses col.col-names { width: 10%; }
+.clauses col.col-takes { width: 13%; }
+.clauses col.col-context { width: 16%; }
+.clauses col.col-leaves { width: 10%; }
+.clauses col.col-body { width: 26%; }
+.clauses col.col-comment { width: 13%; }
+.clauses td { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.clauses tbody tr:not(.first) td:first-child { border-top-style: hidden; }
 .clauses tr.fails td { color: var(--bad); }
 .clauses td.quiet { color: var(--muted); }
 .clauses tr.here td { background: var(--pick); color: var(--accent); }
+/* A cell the program's clause is edited in, and one being edited: all of
+   it, on as many lines as it takes. */
+.clauses thead th { position: sticky; top: 0; z-index: 1; }
+.clauses td.edit { cursor: text; }
+.clauses tr td.pending { color: var(--warn); }
+.clauses tr td.editing {
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; text-overflow: clip;
+  background: var(--panel); color: var(--fg); outline: 2px solid var(--accent); outline-offset: -2px;
+}
+.clauses tr td.bad { color: var(--bad); outline: 2px solid var(--bad); outline-offset: -2px; }
 </style>
 </head>
 <body>
@@ -258,15 +273,31 @@ let dirty = false;
 // The core's views, read once; the file's name; and a namespace or a core
 // word shown in place of the word the cursor is in, until the cursor moves.
 let core = null, fileName = "", pick = null;
-// The words table's columns, the one it is by first (doc/design/VIEWS.md
-// 9); and whose words it lists, the program's, main, or the core's.
-const COLUMNS = ["word", "context", "takes", "leaves"];
+// The words table's columns (doc/design/VIEWS.md 9, 10), those it can be
+// by, the one it is by first, and those a clause of the program's is edited
+// in; and whose words it lists, the program's, main, or the core's.
+const COLUMNS = ["word", "names", "takes", "context", "leaves", "body", "comment"];
+const BY = ["word", "context", "takes", "leaves"];
+const EDITS = ["names", "takes", "context", "body", "comment"];
 let listing = (store && store.getItem("march8.listing")) || "word";
-if (!COLUMNS.includes(listing)) listing = "word";
+if (!BY.includes(listing)) listing = "word";
 let scope = "main";
+// The cell being edited: its clause's key, its column, its cell and what it
+// said; whether the table is to be made again once it is done; and names
+// given a clause that nothing of it uses yet, by its key.
+let editing = null, behind = false;
+const pending = new Map();
 
 // Text, safe in HTML.
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// A hover for text: the text, and each character in it beyond ASCII with
+// its code point, as two may look alike, "·" U+00B7 and "∙" U+2219.
+function tip(s) {
+  const odd = [...new Set(String(s))].filter(c => c.codePointAt(0) > 0x7e);
+  const points = odd.map(c => `${c} U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+  return esc(points.length ? `${s}\n${points.join("  ")}` : s);
+}
+const tipped = s => /[^\x00-\x7e]/.test(String(s)) ? ` title="${tip(s)}"` : "";
 const cmp = (a, b) => a[0] - b[0] || a[1] - b[1];
 
 // A place in the text, line and column from 1, as an offset, and back.
@@ -392,7 +423,7 @@ function diagram(c, link = true) {
   let h = `<div class="diagram"><table><tr>`;
   c.steps.forEach((s, k) => {
     const cls = [k === 0 ? "head" : "", s.mark || ""].join(" ");
-    h += `<th class="${cls}"${link ? ` data-at="${s.at}"` : ""} title="${esc(s.text)}">${esc(s.text)}</th>`;
+    h += `<th class="${cls}"${link ? ` data-at="${s.at}"` : ""} title="${tip(s.text)}">${esc(s.text)}</th>`;
   });
   h += `</tr>`;
   for (let r = 0; r < deep; r++) {
@@ -425,46 +456,47 @@ function family(t, c, link = true) {
   h += `<tbody>`;
   t.ats.forEach((at, k) => {
     const here = c && cmp(at, c.at) === 0 ? "here" : "";
-    h += `<tr class="${here}" ${link ? `data-at="${at}"` : ""}>${t.columns.map(col => `<td>${esc(col.cells[k])}</td>`).join("")}</tr>`;
+    h += `<tr class="${here}" ${link ? `data-at="${at}"` : ""}>${t.columns.map(col => `<td${tipped(col.cells[k])}>${esc(col.cells[k])}</td>`).join("")}</tr>`;
   });
   return h + `</tbody></table></div>`;
 }
 
-// The words defined, in the order defined, the one the cursor is in marked.
-// The list is made again only when the words change, so it keeps its place.
 // The words table: a row for each clause, of the program or of the core,
-// its word, its condition, what it takes and what it leaves. "by …" puts
-// that column first and groups the rows by it, the groups in the order
-// first defined, blank last, the rows of each as defined. A row is a link
-// to its clause; the row of the clause the cursor is in is marked.
+// its word, the names of its inputs, what it takes, its condition, what it
+// leaves, its body and the comment above it. "by …" puts that column first
+// and groups the rows by it, the groups in the order first defined, blank
+// last, the rows of each as defined. A row is a link to its clause; the row
+// of the clause the cursor is in is marked. A cell of the program's is
+// edited in place (doc/design/VIEWS.md 10).
 function words(c) {
   const isCore = scope === "core";
   const src = isCore ? core : data;
-  const rows = src ? clauseRows(src, isCore) : [];
-  const key = JSON.stringify([scope, listing, !!src, rows]);
-  if (key !== listed) {
+  const rows = src ? rowsOf(src, isCore) : [];
+  const key = JSON.stringify([scope, listing, !!src, rows, [...pending]]);
+  // A cell being edited keeps its place: the table waits until it is done.
+  if (key !== listed && editing) behind = true;
+  else if (key !== listed) {
     listed = key;
+    behind = false;
     const cols = [listing, ...COLUMNS.filter(k => k !== listing)];
     const choice = (attr, items, on) =>
       `<span class="switch">` + items.map(([k, label]) => `<button data-${attr}="${k}"${k === on ? ` class="on"` : ""}>${label}</button>`).join("") + `</span>`;
     let h = `<div class="head">`
       + choice("scope", [["main", "main"], ["core", "core"]], scope)
-      + choice("listing", COLUMNS.map(k => [k, `by ${k}`]), listing)
+      + choice("listing", BY.map(k => [k, `by ${k}`]), listing)
       + (isCore ? "" : `<button class="add add-word" data-add="word" data-ns="" title="Add a word">+ word</button>`)
       + `</div>`;
     if (!src) h += `<p class="quiet">Reading…</p>`;
     else if (!rows.length) h += `<p class="quiet">None yet.</p>`;
     else {
-      h += `<table class="clauses"><colgroup>${cols.map(k => `<col class="${k}">`).join("")}</colgroup>`
+      h += `<table class="list clauses"><colgroup>${cols.map(k => `<col class="col-${k}">`).join("")}</colgroup>`
         + `<thead><tr>${cols.map(k => `<th>${k}</th>`).join("")}</tr></thead><tbody>`;
       for (const r of grouped(rows, listing)) {
         const cls = [r.first ? "first" : "", r.fails ? "fails" : ""].filter(Boolean).join(" ");
-        const link = isCore ? `data-core-word="${esc(r.name)}" data-item="c:${esc(r.name)}"` : `data-at="${r.at}" data-item="u:${r.at}"`;
+        const link = isCore ? `data-core-word="${esc(r.name)}" data-item="c:${esc(r.name)}"`
+          : `data-at="${r.to}" data-item="u:${r.at}" data-key="${esc(r.key)}"`;
         h += `<tr ${link}${cls ? ` class="${cls}"` : ""}>`;
-        for (const [i, k] of cols.entries()) {
-          const v = i === 0 && !r.first ? "" : r[k];
-          h += v === NOTHING ? `<td class="quiet">none</td>` : v ? `<td title="${esc(v)}">${esc(v)}</td>` : `<td></td>`;
-        }
+        for (const [i, k] of cols.entries()) h += cell(r, k, i === 0 && !r.first, isCore);
         h += `</tr>`;
       }
       h += `</tbody></table>`;
@@ -485,23 +517,247 @@ function words(c) {
 // What takes or leaves nothing shows; blank is not known where defined.
 const NOTHING = "\u0000";
 
+// A cell of the words table: its first line, all of it on hover. One a
+// clause of the program's is edited in says so; names that nothing uses yet
+// are shown apart, as the text has no place for them.
+function cell(r, col, blank, isCore) {
+  const names = col === "names" && pending.has(r.key) ? pending.get(r.key).join(" ") : null;
+  const v = names ?? r[col];
+  const edits = r.main === undefined ? EDITS.includes(col)
+    : (col === "body" && r.main <= 1) || (col === "comment" && r.main === 1);
+  const cls = [!isCore && edits ? "edit" : "", names !== null ? "pending" : "", !blank && v === NOTHING ? "quiet" : ""];
+  const title = names !== null ? ` title="${esc(PENDING)}"`
+    : col === "body" && r.main > 1 ? ` title="${esc(SPREAD)}"`
+    : !blank && v && v !== NOTHING ? ` title="${tip(v)}"` : "";
+  const shown = blank || !v ? "" : v === NOTHING ? "none" : firstLine(v);
+  const on = cls.filter(Boolean).join(" ");
+  return `<td data-col="${col}"${blank ? ` data-blank="1"` : ""}${on ? ` class="${on}"` : ""}${title}>${esc(shown)}</td>`;
+}
+const firstLine = s => (s.includes("\n") ? s.slice(0, s.indexOf("\n")) + " …" : s);
+const PENDING = "Kept once the condition or the body uses them, beginning with |. "
+  + "Until there is a store, the text has no place for a name nothing uses.";
+const SPREAD = "What the file runs is written in more than one place in it, between its clauses, "
+  + "so it is edited in the code.";
+
+// The rows, made again only when the views are.
+let rowCache = null;
+function rowsOf(src, isCore) {
+  if (!rowCache || rowCache.src !== src) rowCache = { src, rows: clauseRows(src, isCore) };
+  return rowCache.rows;
+}
+const rowOf = key => (rowCache ? rowCache.rows.find(r => r.key === key) : null);
+
 // A row for each clause: one defined again for the same context replaces
-// the one before, in its place, as march8 replaces it.
+// the one before, in its place, as march8 replaces it. Each is keyed by its
+// word and its place among the word's clauses, as the form keys them.
 function clauseRows(src, isCore) {
-  const clauses = new Map();
+  const lines = isCore ? null : ed.value.split("\n");
+  const written = isCore ? null : textClauses();
+  const count = new Map(), clauses = new Map();
   for (const k of src.steps) {
+    const n = count.get(k.name) || 0;
+    count.set(k.name, n + 1);
     const x = k.context;
-    clauses.set(JSON.stringify([k.name, x && x.inputs, x && x.conditions]), k);
+    clauses.set(JSON.stringify([k.name, x && x.inputs, x && x.conditions]), [k, `${k.name}#${n}`]);
   }
-  return [...clauses.values()].map(k => ({
-    at: k.at,
-    name: k.name,
-    word: isCore ? k.name.replace(/^core\./, "") : k.name,
-    context: k.context ? k.context.conditions.join("  ") : "",
-    takes: k.context ? k.context.inputs.join(" ") || NOTHING : "",
-    leaves: k.leaves ? k.leaves.join(" ") || NOTHING : "",
-    fails: !!(k.steps && k.steps.some(s => s.mark === "fails")),
-  }));
+  const rows = [...clauses.values()].map(([k, key]) => {
+    // Its cells as the text has it now, which the views may be behind.
+    const now = written && written.has(key) ? clauseIn(key, written.get(key)) : null;
+    const cells = cellsOf(now || k, lines);
+    const guards = k.sig ? k.sig.guards : [];
+    // The values its inputs must equal, the conditions before its tests.
+    const values = k.context ? k.context.conditions.slice(0, k.context.conditions.length - guards.length) : [];
+    return {
+      at: k.at,
+      to: now ? now.at : k.at,
+      key,
+      name: k.name,
+      word: isCore ? k.name.replace(/^core\./, "") : k.name,
+      names: cells.names,
+      takes: k.context ? k.context.inputs.join(" ") || NOTHING : "",
+      context: [...values, cells.context].filter(Boolean).join("  "),
+      leaves: k.leaves ? k.leaves.join(" ") || NOTHING : "",
+      body: cells.body,
+      comment: cells.comment,
+      fails: !!(k.steps && k.steps.some(s => s.mark === "fails")),
+      cells,
+    };
+  });
+  if (isCore) return rows;
+  // main, where its code first is, or else last.
+  const m = mainRow(lines);
+  const i = rows.findIndex(r => cmp(r.to, m.to) > 0);
+  rows.splice(i < 0 ? rows.length : i, 0, m);
+  return rows;
+}
+
+// The program's own row, main (doc/design/VIEWS.md 10): what the file runs,
+// its code outside any clause, as its body; it takes nothing. Its body is
+// edited when that code is in one place, or none, and its comment when it
+// is in one place.
+const MAIN = "main#";
+function mainRow(lines) {
+  const spans = mainSpans(), t = ed.value;
+  const one = spans.length === 1 ? spans[0] : null;
+  const at = spans.length ? posOf(spans[0].from) : posOf(t.length);
+  const body = spans.map(x => t.slice(x.from, x.to)).join("\n");
+  const comment = one ? commentAbove(lines, at[0]).text : "";
+  return {
+    at, to: at, key: MAIN, name: "main", word: "main", names: "", takes: NOTHING, context: "", leaves: "",
+    body, comment, fails: false, main: spans.length,
+    cells: { names: "", takes: "", context: "", body, comment, used: { context: false, body: false } },
+  };
+}
+
+// Where the file's code outside any clause is, each run of it from its
+// first word to its last.
+function mainSpans() {
+  const t = ed.value, spans = [];
+  let depth = 0, prev = null, skip = -1, span = null;
+  for (const [k, e, w] of wordsFrom(0)) {
+    if (k < skip) continue;
+    const first = prev === null || prev === ";" || !t.slice(t.lastIndexOf("\n", k - 1) + 1, k).trim();
+    if (depth === 0 && first && w.length > 1 && w.endsWith(":")) {
+      if (span) spans.push(span);
+      span = null;
+      const semi = clauseEnd(e);
+      skip = semi < 0 ? t.length : semi + 1;
+      prev = ";";
+      continue;
+    }
+    if (span) span.to = e;
+    else span = { from: k, to: e };
+    if (opens(w)) depth++;
+    else if (closes(w)) depth--;
+    if (depth === 0) prev = w;
+  }
+  if (span) spans.push(span);
+  return spans;
+}
+
+// A clause's cells as they are edited: the names of its inputs, what it
+// takes as written, its condition as the form's when, its body, each that
+// uses the names beginning with `|`, and the comment above it. The names
+// are its condition's, if one bracket names its inputs, or else its body's,
+// if it is one such bracket.
+function cellsOf(k, lines) {
+  const guards = k.sig ? k.sig.guards : [];
+  const g = guards.length === 1 ? named(guards[0], "?") : null;
+  const body = bodyIn(k.text);
+  const b = named(body, ".");
+  const names = g ? g.names : b ? b.names : [];
+  const uses = x => !!x && x.names.join(" ") === names.join(" ");
+  return {
+    names: names.join(" "),
+    takes: k.sig ? k.sig.inputs : "",
+    context: uses(g) ? `| ${g.inner}` : whenText(guards),
+    body: uses(b) ? `| ${b.inner}` : body,
+    comment: lines ? commentAbove(lines, k.at[0]).text : "",
+    used: { context: uses(g), body: uses(b) },
+  };
+}
+
+// Every clause written in the text now, by its key, its word and its place
+// among the word's clauses: where its name is. A clause's name ends in `:`,
+// outside any bracket, first on its line or after a `;`.
+function textClauses() {
+  const t = ed.value, out = new Map(), count = new Map();
+  let depth = 0, prev = null;
+  for (const [k, , w] of wordsFrom(0)) {
+    const first = prev === null || prev === ";" || !t.slice(t.lastIndexOf("\n", k - 1) + 1, k).trim();
+    if (depth === 0 && first && w.length > 1 && w.endsWith(":")) {
+      const name = w.slice(0, -1), n = count.get(name) || 0;
+      count.set(name, n + 1);
+      out.set(`${name}#${n}`, k);
+    }
+    if (opens(w)) depth++;
+    else if (closes(w)) depth--;
+    if (depth === 0) prev = w;
+  }
+  return out;
+}
+
+// A clause as the text has it, from where its name is: where that is, its
+// text to its `;`, and its signature; or null.
+function clauseIn(key, from) {
+  if (from === undefined) return null;
+  const at = posOf(from), b = bodyOf(at);
+  if (!b) return null;
+  const text = ed.value.slice(from, b.semi).trim();
+  return { name: key.slice(0, key.lastIndexOf("#")), at, text, sig: sigIn(text) };
+}
+const locate = key => clauseIn(key, textClauses().get(key));
+
+// A clause's signature from its text, as march8 serve reads one: a bracket
+// and a `?`, or a word ending in `?`, a guard; the rest its inputs.
+function sigIn(text) {
+  const ws = [...wordsIn(text)].map(w => w[2]);
+  if (ws[1] !== "<") return null;
+  const j = closing(ws, 1);
+  if (j < 0 || ws[j] !== ">.") return null;
+  const sig = ws.slice(2, j), kinds = [], guards = [];
+  for (let k = 0; k < sig.length; ) {
+    const e = sig[k] === "[" ? closing(sig, k) : -1;
+    if (e > 0 && sig[e + 1] === "?") {
+      guards.push(sig.slice(k, e + 2).join(" "));
+      k = e + 2;
+    } else if (sig[k].length > 1 && sig[k].endsWith("?")) guards.push(sig[k++]);
+    else kinds.push(sig[k++]);
+  }
+  return { inputs: kinds.join(" "), guards };
+}
+
+// Where the bracket opened by the word at `k` closes, or -1.
+function closing(ws, k) {
+  let depth = 0;
+  for (let i = k; i < ws.length; i++) {
+    if (opens(ws[i])) depth++;
+    else if (closes(ws[i]) && --depth === 0) return i;
+  }
+  return -1;
+}
+
+// A clause's body, from its text as written, `name: < … >. body`.
+function bodyIn(text) {
+  const it = wordsIn(text);
+  const name = it.next().value, first = it.next().value;
+  if (!name) return "";
+  if (!first || first[2] !== "<") return text.slice(name[1]).trim();
+  let depth = 1;
+  for (const [, e, w] of it) {
+    if (opens(w)) depth++;
+    else if (closes(w) && --depth === 0) return text.slice(e).trim();
+  }
+  return "";
+}
+
+// A bracket that names its inputs, all of `text`, `[ lo hi | lo hi gt ] ?`
+// with `?` as `closer`: its names, and what comes after its bar; or null.
+function named(text, closer) {
+  const ws = [...wordsIn(text)];
+  const n = ws.length;
+  if (n < 5 || ws[0][2] !== "[" || ws[n - 1][2] !== closer) return null;
+  const bar = ws.findIndex(w => w[2] === "|");
+  if (bar < 2 || ws.slice(1, bar).some(w => !/^[^\s"\[\](){}<>|]+$/.test(w[2]))) return null;
+  let depth = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const w = ws[i][2];
+    if (opens(w)) depth++;
+    else if (closes(w) && --depth === 0) {
+      if (i !== n - 2 || w !== "]") return null;
+      return { names: ws.slice(1, bar).map(w => w[2]), inner: text.slice(ws[bar][1], ws[i][0]).trim() };
+    }
+  }
+  return null;
+}
+
+// The comment on the lines just above a clause's first line, each `--`
+// line, as its text, and the line it starts on, from 0.
+function commentAbove(lines, line) {
+  let top = line - 1;
+  while (top > 0 && /^\s*--/.test(lines[top - 1])) top--;
+  const text = lines.slice(top, line - 1).map(l => l.trim().replace(/^--\s?/, "")).join("\n");
+  return { text, top };
 }
 
 // Rows grouped by a column: the groups in the order first defined, blank
@@ -534,8 +790,8 @@ function crumbs(ns, isCore) {
 }
 
 // A namespace's page: what it imports, in order, the core always last; what
-// it exports; its words, each a link; and its namespaces. In the form, its
-// imports and exports are fields.
+// it exports; and its namespaces. Its words are in the words table. In the
+// form, its imports and exports are fields.
 function spacePage(p) {
   const src = p.core ? core : data;
   if (!src) return "";
@@ -566,18 +822,6 @@ function spacePage(p) {
       h += `</div>`;
     }
   }
-  const own = src.tables.filter(w => nsOf(w) === p.space);
-  h += `<h3>Words</h3>`;
-  if (own.length) {
-    h += `<table class="list"><thead><tr><th>word</th><th>contexts</th><th>takes … leaves</th></tr></thead><tbody>`;
-    for (const w of own) {
-      // What its clauses share, or else the inputs each takes.
-      const inputs = w.columns.find(col => col.title === "inputs");
-      const sig = w.head.slice(w.head.indexOf(":") + 1).trim() || (inputs ? [...new Set(inputs.cells)].join("  ") : "");
-      h += `<tr ${p.core ? `data-core-word="${esc(w.name)}"` : `data-at="${w.ats[0]}"`}><td>${esc(shortName(w))}</td><td>${w.ats.length}</td><td>${esc(sig)}</td></tr>`;
-    }
-    h += `</tbody></table>`;
-  } else h += `<p class="quiet">None of its own.</p>`;
   if (!p.core && panel === "form") h += `<p><button class="add" data-add="word" data-ns="${esc(p.space)}">+ word</button></p>`;
   // Its namespaces, one level down.
   const below = new Set();
@@ -990,7 +1234,10 @@ function leaves(k) {
 // The words of the text from an offset, each with where it starts and
 // ends, a string one word, comments skipped.
 function* wordsFrom(k) {
-  const t = ed.value, sp = ch => /\s/.test(ch);
+  yield* wordsIn(ed.value, k);
+}
+function* wordsIn(t, k = 0) {
+  const sp = ch => /\s/.test(ch);
   while (k < t.length) {
     if (sp(t[k])) { k++; continue; }
     let e = k;
@@ -1065,7 +1312,9 @@ async function commit(f) {
 }
 async function rewrite(key, raw, { inputs, when, body, sigChanged, bodyChanged }) {
   await settled();
-  const k = byKey(key);
+  // Found in the text as it is, so that a write holds while the views are
+  // behind it, as they are while it has an error.
+  const k = locate(key);
   const at = k && k.at;
   const b = k && bodyOf(at);
   if (!b) {
@@ -1084,8 +1333,171 @@ async function rewrite(key, raw, { inputs, when, body, sigChanged, bodyChanged }
   if (back && back.isConnected && back !== ed) back.focus();
 }
 
-// A step, a row, a word or an error: the cursor to where it is written.
+// The cursor to a clause, the code left without the focus, so a cell of
+// the table can have it.
+function place(at) {
+  pick = null;
+  adding = null;
+  ed.setSelectionRange(offset(at), offset(at));
+  const lh = parseFloat(getComputedStyle(ed).lineHeight) || 20;
+  ed.scrollTop = Math.max(0, (at[0] - 1) * lh - ed.clientHeight / 3);
+  gutter.scrollTop = ed.scrollTop;
+  render();
+}
+
+// A cell of the table being edited: all of what it says, or what was typed
+// in it and could not be written.
+function startEdit(key, col) {
+  const r = rowOf(key);
+  const td = wordsEl.querySelector(`tr[data-key="${quoted(key)}"] td[data-col="${col}"]`);
+  if (!r || !td) return;
+  const was = col === "names" && pending.has(key) ? pending.get(key).join(" ") : r.cells[col];
+  editing = { key, col, td, was };
+  if (td.dataset.draft === undefined) td.textContent = was;
+  td.removeAttribute("title");
+  td.classList.add("editing");
+  td.contentEditable = "plaintext-only";
+  td.focus();
+  const sel = getSelection();
+  sel.selectAllChildren(td);
+  sel.collapseToEnd();
+}
+
+// The cell being edited done with: what it says written into the text, if
+// it is saved and has changed, or else put back. One that cannot be written
+// turns red, saying why, and nothing is written; it is still being edited,
+// unless it was left.
+function endEdit(save, left = false) {
+  const e = editing;
+  if (!e) return true;
+  const text = e.td.innerText.replace(/\n+$/, "");
+  const changed = text.trim() !== e.was.trim();
+  const problem = save && changed ? cellProblem(e.key, e.col, text) : null;
+  if (problem && !left) {
+    e.td.classList.add("bad");
+    e.td.title = problem;
+    return false;
+  }
+  editing = null;
+  e.td.removeAttribute("contenteditable");
+  e.td.classList.remove("editing");
+  if (problem) {
+    e.td.dataset.draft = text;
+    e.td.classList.add("bad");
+    e.td.title = problem;
+  } else if (save && changed) {
+    saveCell(e.key, e.col, text);
+    delete e.td.dataset.draft;
+    e.td.classList.remove("bad");
+    e.td.textContent = firstLine(text.trim());
+  } else {
+    const r = rowOf(e.key);
+    if (r) e.td.outerHTML = cell(r, e.col, e.td.dataset.blank === "1", false);
+  }
+  if (behind) setTimeout(render);
+  return true;
+}
+
+// Why a cell cannot be written as it is, or null.
+function cellProblem(key, col, text) {
+  const r = rowOf(key);
+  if (!r) return "This clause could not be found.";
+  const names = pending.get(key) || r.cells.names.split(/\s+/).filter(Boolean);
+  if (key === MAIN && text.trim().startsWith("|"))
+    return "main takes nothing, so it has no names to use.";
+  if ((col === "context" || col === "body") && text.trim().startsWith("|") && !names.length)
+    return "Beginning with | uses the names of the inputs: give them in the names column first.";
+  if (col === "names" && !text.trim() && (r.cells.used.context || r.cells.used.body))
+    return "The condition or the body uses the names, beginning with |, so they cannot go.";
+  return null;
+}
+
+// A cell written into the text, by the clause as it is when its turn comes:
+// the names, what it takes, its condition and its body as its signature and
+// body, one beginning with `|` as a bracket naming the inputs; the comment
+// as the lines above it. Names nothing uses are kept by the page.
+function saveCell(key, col, text) {
+  const split = t => t.trim().split(/\s+/).filter(Boolean);
+  if (key === MAIN && col === "body") return inTurn(() => writeMain(text));
+  if (col === "comment") return inTurn(() => writeComment(key, text));
+  const r = rowOf(key);
+  if (col === "names" && r && !r.cells.used.context && !r.cells.used.body) {
+    if (split(text).length) pending.set(key, split(text));
+    else pending.delete(key);
+    behind = true;
+    return;
+  }
+  return inTurn(async () => {
+    await settled();
+    const k = locate(key);
+    if (!k) {
+      alert("This clause could not be found in the text.");
+      return;
+    }
+    const v = { ...cellsOf(k, null), [col]: text.trim() };
+    let names = split(v.names);
+    if (!names.length && pending.has(key)) names = pending.get(key);
+    const uses = t => t.startsWith("|");
+    const raw = !!(k.sig && k.sig.guards.length > 1);
+    const when = uses(v.context) ? `[ ${names.join(" ")} | ${v.context.slice(1).trim()} ] ?` : guardText(v.context, raw);
+    const body = uses(v.body) ? `[ ${names.join(" ")} | ${v.body.slice(1).trim()} ] .` : v.body;
+    const sigChanged = col === "takes" || col === "context" || (col === "names" && uses(v.context));
+    const bodyChanged = col === "body" || (col === "names" && uses(v.body));
+    if (uses(v.context) || uses(v.body)) pending.delete(key);
+    await rewrite(key, true, { inputs: split(v.takes).join(" "), when, body, sigChanged, bodyChanged });
+  });
+}
+
+// The comment above a clause written as its `--` lines, in place of those
+// there; none, if it is emptied.
+async function writeComment(key, text) {
+  await settled();
+  const spans = key === MAIN ? mainSpans() : null;
+  const k = spans ? (spans.length === 1 ? { at: posOf(spans[0].from) } : null) : locate(key);
+  if (!k) {
+    alert("This clause could not be found in the text.");
+    return;
+  }
+  const lines = ed.value.split("\n"), head = k.at[0] - 1;
+  const { top } = commentAbove(lines, k.at[0]);
+  const indent = lines[head].match(/^\s*/)[0];
+  const put = text.trim()
+    ? text.replace(/\s+$/, "").split("\n").map(l => `${indent}-- ${l}`.trimEnd()).join("\n") + "\n"
+    : "";
+  const from = offset([top + 1, 1]), to = offset([head + 1, 1]);
+  const cur = ed.selectionStart, back = document.activeElement;
+  write(from, to, put, cur >= to ? cur + put.length - (to - from) : cur);
+  if (back && back.isConnected && back !== ed) back.focus();
+}
+
+// What the file runs written in place of what it ran, where that was, or
+// else at the end; emptied, gone, with its line if nothing else is on it.
+async function writeMain(text) {
+  await settled();
+  const spans = mainSpans(), t = ed.value, now = text.trim();
+  if (spans.length > 1) {
+    alert(SPREAD);
+    return;
+  }
+  let from, to, put = now;
+  if (spans.length) {
+    [from, to] = [spans[0].from, spans[0].to];
+    const line = t.lastIndexOf("\n", from - 1) + 1, end = t.indexOf("\n", to);
+    if (!now && !t.slice(line, from).trim() && !t.slice(to, end < 0 ? t.length : end).trim())
+      [from, to] = [line, end < 0 ? t.length : end + 1];
+  } else if (now) {
+    from = to = t.length;
+    put = (t && !t.endsWith("\n") ? "\n" : "") + (t.trim() ? "\n" : "") + now + "\n";
+  } else return;
+  const cur = ed.selectionStart, back = document.activeElement;
+  write(from, to, put, cur >= to ? cur + put.length - (to - from) : Math.min(cur, from));
+  if (back && back.isConnected && back !== ed) back.focus();
+}
+
+// A step, a row, a word or an error: the cursor to where it is written. A
+// cell edited in place is not a link.
 function follow(ev) {
+  if (ev.target.closest("td.edit")) return;
   const el = ev.target.closest("[data-at]");
   if (!el) return;
   ev.preventDefault();
@@ -1160,14 +1572,13 @@ function onPick(ev) {
 }
 viewsEl.addEventListener("click", onPick);
 wordsEl.addEventListener("click", onPick);
-// The words table: whose words, the program's or the core's, that
-// namespace's page shown beside it; and by which column.
+// The words table: whose words, the program's or the core's; and by which
+// column. Back to the program's, the middle follows the cursor again.
 wordsEl.addEventListener("click", ev => {
   const s = ev.target.closest("[data-scope]");
   if (s) {
     scope = s.dataset.scope;
-    adding = null;
-    pick = { space: "", core: scope === "core", caret: ed.selectionStart };
+    if (scope === "main") pick = null;
     render();
     return;
   }
@@ -1208,6 +1619,41 @@ function showCode(on) {
 codeButton.addEventListener("click", () => showCode(document.body.classList.contains("no-code")));
 showCode(!store || store.getItem("march8.code") !== "hidden");
 wordsEl.addEventListener("click", follow);
+// A cell of the program's: pressed, the cursor goes to its clause and the
+// cell is edited; Enter or Tab writes it, Tab going on to the next cell,
+// Shift-Tab back; Escape puts it back; Shift-Enter is a new line in a body
+// or a comment; leaving it writes it.
+wordsEl.addEventListener("mousedown", ev => {
+  const td = ev.target.closest("td.edit");
+  if (!td || ev.button !== 0 || (editing && editing.td === td)) return;
+  ev.preventDefault();
+  const tr = td.parentNode, key = tr.dataset.key, col = td.dataset.col;
+  if (editing) endEdit(true, true);
+  place(tr.dataset.at.split(",").map(Number));
+  startEdit(key, col);
+});
+wordsEl.addEventListener("keydown", ev => {
+  if (!editing || ev.target !== editing.td) return;
+  if (ev.key === "Enter" && ev.shiftKey) {
+    ev.preventDefault();
+    if (editing.col === "body" || editing.col === "comment") document.execCommand("insertText", false, "\n");
+  } else if (ev.key === "Enter") {
+    ev.preventDefault();
+    endEdit(true);
+  } else if (ev.key === "Escape") {
+    ev.preventDefault();
+    endEdit(false);
+  } else if (ev.key === "Tab") {
+    ev.preventDefault();
+    const { key, td } = editing;
+    const cells = [...td.parentNode.querySelectorAll("td.edit")];
+    const next = cells[cells.indexOf(td) + (ev.shiftKey ? -1 : 1)];
+    if (endEdit(true) && next) startEdit(key, next.dataset.col);
+  }
+});
+wordsEl.addEventListener("focusout", ev => {
+  if (editing && ev.target === editing.td) endEdit(true, true);
+});
 ed.addEventListener("input", () => {
   dirty = true;
   numbers();

@@ -232,6 +232,16 @@ fn serve_gives_the_views_as_json() {
     ));
     // core.march's namespaces are the core's (SYMBOLIC-FORTH.md 16).
     assert!(json.contains("\"name\":\"core.io.file.read\",\"ns\":\"core.io.file\""));
+    // The page's font is march8's own, served as the page asks for it.
+    let page = include_str!("../src/serve.html");
+    for path in [
+        "/fonts/AdwaitaMono-Regular.woff",
+        "/fonts/AdwaitaMono-Bold.woff",
+    ] {
+        assert!(page.contains(&format!("url({path})")));
+        assert!(march8::serve::font(path).is_some_and(|f| f.starts_with(b"wOFF")));
+    }
+    assert!(march8::serve::font("/fonts/other.woff").is_none());
 }
 
 #[test]

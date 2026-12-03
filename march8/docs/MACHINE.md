@@ -1395,7 +1395,9 @@ condition, what it leaves, its body and the comment above it, and a row,
 condition, takes or leaves (VIEWS.md 9); the program's names, takes,
 condition, body and comment are edited in place and written into the
 text, each clause found there by its word and its place among the
-word's (VIEWS.md 10). Each clause is sent with its context, its inputs'
+word's (VIEWS.md 10); above the table, the clause the cursor is in is
+moved earlier or later among its word's, and a clause or a word added
+as a row, written once it is done. Each clause is sent with its context, its inputs'
 types and its conditions, a value an input must equal and each test as
 written; `Hide code` gives the table the code's room. A namespace has a page of its imports, exports and namespaces,
 the first two fields in the form (VIEWS.md 8). Each request compiles

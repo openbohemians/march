@@ -269,7 +269,7 @@ Built 2026-11-30:
 - **A word's path is above its name,** each namespace on the way a link
   to its page: `main › math ›` over `cube`. The root is main, the
   program's own namespace (SYMBOLIC-FORTH.md 16), and its page names the
-  file.
+  file. (Later the root left the path, section 10.)
 - **A namespace has a page:** what it imports, in order, the core last,
   as every namespace imports it; what it exports, or that it exports all
   its words; a table of its words, how many contexts each has and what
@@ -281,8 +281,9 @@ Built 2026-11-30:
   written by its path after the namespace's last word, its name typed
   without the path, `math.` shown before the field.
 - **The core can be read, not changed.** A core word opens on a page as a
-  word of the file does, each clause as core.march defines it with its
-  context, stack and table, none of them leading into the text. Most say
+  word of the file does, its table, then each clause as core.march
+  defines it with its context and stack, none of them leading into the
+  text. Most say
   they are checked where applied: the core's signatures name type
   variables, `over: < a b >.`. The server makes the core's views once, as
   it starts.
@@ -473,21 +474,64 @@ editable table"):
   line; its comment is the `--` lines above it. Code outside the
   clauses in more than one place is edited in the code, saying so.
 
-Not yet: the word edited, and rows added and moved.
+Then rows added and moved (Thomas: "Adding and moving rows first"):
+
+- **Above the table, by `+ word`, are `+ context` and `↑ ↓`,** for the
+  clause the cursor is in, the row marked. (They were first on each
+  row, in a column of their own; Thomas: "that's not a very good setup,
+  wastes space. I would put them up by `+ word`, e.g. `+ context` and
+  the precedence arrows.") `↑` and `↓` move the clause earlier or later
+  among its word's clauses, the order they are tried in, the comment
+  above it going with it and the cursor too; the first goes no earlier
+  and the last no later, and `main` neither. Moving a word among the
+  other words is not done. The line with them stays in view above the
+  table, which scrolls under it, its header in view.
+- **`+ context` adds a clause of that word below its row,** and `+ word`,
+  in Views as in Form, a new word after the word the cursor is in. The row
+  being added is shown in place, not yet written, its cells edited as
+  any other's; Enter writes it, as a clause with its comment above it,
+  and Escape leaves it unwritten. A clause with nothing in it is not
+  added.
+- **A name march8 refuses turns red, saying why on hover,** and nothing
+  is written until it is fixed, as in the form. A name already a word's
+  adds a clause of that word, after its last.
+
+Not yet: the word edited.
+
+Then the middle. Thomas, of its table: "we will keep the table but
+improve it. In fact we are repeating it three times just to highlight
+the one used in a section. let's not do that. It belongs near the top,
+shown once." It is shown once, under the word's name, the row of the
+clause the cursor is in marked, and each clause below it has its
+context and its stack; so for a word of the core, and in the form.
+It is ruled as the page's other tables (Thomas: "Why do you get rid of
+the table separator lines?"; only the form's copy had been). The
+clause the cursor is in is marked in the table alone, not by a bar
+beside its section, and a line is drawn above each section (Thomas:
+"get rid of the side blue bar, what's up with that? And add a
+dividing line between each section (above INPUTS).").
+
+The path above a word's name no longer begins with the root (Thomas:
+"at the very top is a link called `main >`, it seems completely
+pointless"): a word in a namespace has `math ›` over `sq`, and a word at
+the root, every word of `lower.march`, has none. The root's own page,
+the file's imports and exports, is reached from nowhere now; when a
+file has them, they will want a place.
 
 ## 11. Next
 
-1. The table as the editor, section 10: the word edited, rows added
-   and moved.
-2. Where a name in a body resolves: the word's own namespace, an import,
+1. The middle: its table, kept and improved, shown once near the top
+   (done); its stack; and maybe its syntax tree (Thomas, 2026-12-02).
+   Next after rows: "And then I want to work on the STACK and TABLE
+   side views."
+2. The table as the editor, section 10: the word edited.
+3. Where a name in a body resolves: the word's own namespace, an import,
    or the core.
-3. The steps inside a bracket applied where it is written, `[ … ] .`,
+4. The steps inside a bracket applied where it is written, `[ … ] .`,
    which most of `lower.march`'s bodies are.
-4. A clause with no signature viewed for inputs given, as it would be
+5. A clause with no signature viewed for inputs given, as it would be
    checked where applied.
-5. The store: words by the hash of their Low Stack, names as labels.
-6. The middle as several views of the word, one at a time: its stack,
-   its table, and maybe its syntax tree (Thomas, 2026-12-02).
+6. The store: words by the hash of their Low Stack, names as labels.
 7. The tree of contexts again, once the table works.
 
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not

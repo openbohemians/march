@@ -936,18 +936,259 @@ impl Decode for Entry {
     }
 }
 
+// ---------------------------------------------------------------- reading
+
+/// Every word a store's code can name, by its identity and by its path:
+/// the store's own, and the core's, which the store does not keep but
+/// records the identity of (STORE.md 6).
+pub struct Names {
+    path: HashMap<Identity, String>,
+    id: HashMap<String, Identity>,
+}
+
+impl Names {
+    /// The names of a store's words, refused if it was made with another
+    /// core than this march8's.
+    pub fn new(store: &Store) -> Result<Names> {
+        let (core, core_names) = build_named("")?;
+        let key = CORE_ID.to_string();
+        if store.root.get(&key) != core.root.get(&key) {
+            return Err("the store was made with another core than this march8's".into());
+        }
+        Ok(Names::with(store, core_names))
+    }
+
+    fn with(store: &Store, core_names: HashMap<Identity, String>) -> Names {
+        let mut n = Names {
+            path: HashMap::new(),
+            id: HashMap::new(),
+        };
+        let words = store.words().into_iter().map(|(p, w)| (w.code, p));
+        for (id, p) in core_names.into_iter().chain(words) {
+            n.id.insert(p.clone(), id);
+            n.path.insert(id, p);
+        }
+        n
+    }
+
+    /// A clause's code, each reference put back as the path of the word
+    /// its first identity names; and each reference's items with `^k`
+    /// made the identity of its group's member k, and its label.
+    fn code(&self, store: &Store, word: &str, w: &Word, c: &Clause) -> Result<Code> {
+        let bytes = store
+            .objects
+            .get(&c.code)
+            .ok_or("a clause's code missing")?;
+        let code = std::str::from_utf8(
+            bytes
+                .strip_prefix(b"march8/clause/v1\n".as_slice())
+                .ok_or("not a clause's code")?,
+        )?;
+        // A member of a group: the group, so `^k` names its member k.
+        let group = store
+            .objects
+            .get(&w.code)
+            .and_then(|b| b.strip_prefix(b"march8/member/v1\n".as_slice()))
+            .and_then(|b| b.get(..32))
+            .map(<[u8]>::to_vec);
+        let mut refs = Vec::new();
+        let text = unreferenced(code, &mut |items: &str| {
+            let label = c.refs.get(refs.len()).cloned().unwrap_or_default();
+            let items = items
+                .split(' ')
+                .map(|item| match item.strip_prefix('^') {
+                    Some(k) => {
+                        let g = group.as_ref().ok_or("`^` outside a group")?;
+                        let mut b = b"march8/member/v1\n".to_vec();
+                        b.extend(g);
+                        b.extend(k.parse::<u64>()?.to_le_bytes());
+                        Ok(hex_ref(Sha256::digest(&b).into()))
+                    }
+                    None => Ok(item.to_string()),
+                })
+                .collect::<Result<Vec<String>>>()?;
+            let first = &items[0];
+            let path = match first.strip_prefix(['=', '?']) {
+                Some(p) => p.to_string(),
+                None => {
+                    let id = id_of(first)?;
+                    self.path
+                        .get(&id)
+                        .ok_or(format!(
+                            "`{word}` applies `{label}` as it was, a version the store no \
+                             longer has (old versions are not kept yet)"
+                        ))?
+                        .clone()
+                }
+            };
+            refs.push((items, label, path.clone()));
+            Ok(path)
+        })?;
+        Ok(Code { text, refs })
+    }
+}
+
+/// A clause's code with its names put back, and each reference: its
+/// items, its label, and the path put back.
+struct Code {
+    text: String,
+    refs: Vec<(Vec<String>, String, String)>,
+}
+
+fn id_of(item: &str) -> Result<Identity> {
+    let h = item
+        .strip_prefix('#')
+        .ok_or(format!("`{item}` in a reference"))?;
+    if h.len() != 64 {
+        return Err(format!("`{item}` is not an identity").into());
+    }
+    let mut id = [0u8; 32];
+    for (i, b) in id.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&h[2 * i..2 * i + 2], 16)?;
+    }
+    Ok(id)
+}
+
+/// A name written as a symbol, quoted if it would not read as one.
+fn symbol(name: &str, out: &mut String) {
+    let none = Symbols::parse("").expect("an empty table");
+    if read::read_symbolic(name, &none)
+        .is_ok_and(|t| t.len() == 1 && t[0].tok == Tok::Name(name.into()))
+        && !name.contains('\'')
+    {
+        out.push_str(name);
+    } else {
+        read::quote(name, out);
+    }
+}
+
+/// Code with each reference, `'@{…}'` or `@{…}`, put back as the path
+/// `path` gives for what it holds.
+fn unreferenced(code: &str, path: &mut dyn FnMut(&str) -> Result<String>) -> Result<String> {
+    let mut out = String::new();
+    let mut rest = code;
+    while let Some(i) = rest.find("@{") {
+        let quoted = i > 0 && rest.as_bytes()[i - 1] == b'\'';
+        let start = if quoted { i - 1 } else { i };
+        let close = rest[i..].find('}').ok_or("a reference unclosed")? + i;
+        let end = if quoted { close + 2 } else { close + 1 };
+        out.push_str(&rest[..start]);
+        symbol(&path(&rest[i + 2..close])?, &mut out);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// A store's words in its order, then any the order does not name, by
+/// their paths; `main` among them where the order has it.
+fn in_order(store: &Store) -> Vec<(String, &Word)> {
+    let mut words: HashMap<String, &Word> = store.words().into_iter().collect();
+    let mut out = Vec::new();
+    if let Some(Entry::Order(items)) = store.root.get(&ORDER.to_string()) {
+        for item in items {
+            let p = match item {
+                Item::Word(p) => p.as_str(),
+                Item::Main => MAIN,
+                _ => continue,
+            };
+            if let Some(w) = words.remove(p) {
+                out.push((p.to_string(), w));
+            }
+        }
+    }
+    let mut rest: Vec<_> = words.into_iter().collect();
+    rest.sort_by(|a, b| a.0.cmp(&b.0));
+    out.extend(rest);
+    out
+}
+
+/// A store's program as Low Stack, read from its code alone, each name
+/// put back from its hashes: its words' definitions, in its order, and the
+/// code outside the clauses.
+pub fn program(store: &Store, names: &Names) -> Result<(String, String)> {
+    let (mut defs, mut main) = (String::new(), String::new());
+    for (path, w) in in_order(store) {
+        for c in &w.clauses {
+            let code = names.code(store, &path, w, c)?.text;
+            if path == MAIN {
+                main.push_str(&code);
+                main.push('\n');
+            } else {
+                symbol(&path, &mut defs);
+                defs.push(' ');
+                defs.push_str(&code);
+                defs.push('\n');
+            }
+        }
+    }
+    Ok((defs, main))
+}
+
+/// Each name put back finds, in the session, the words its hashes pinned,
+/// in the same order: so compiling by the names is compiling by the
+/// hashes (STORE.md 10).
+fn pinned(s: &Session, store: &Store, names: &Names) -> Result<()> {
+    for (path, w) in store.words() {
+        for c in &w.clauses {
+            for (items, label, put) in names.code(store, &path, w, c)?.refs {
+                let pins: Vec<String> = match items[0].starts_with('?') {
+                    true => Vec::new(),
+                    false => items,
+                };
+                let found: Vec<String> = s
+                    .stage
+                    .found_words(&put)
+                    .into_iter()
+                    .map(|p| match names.id.get(&*p) {
+                        Some(&id) => hex_ref(id),
+                        None => format!("={p}"),
+                    })
+                    .collect();
+                if found != pins {
+                    return Err(format!(
+                        "`{path}` applies `{label}`, which finds other words than the \
+                         store pinned it to"
+                    )
+                    .into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs a store as `march8 FILE` runs a file: its words defined from
+/// their code, each name put back checked to find what its hashes pin,
+/// then the code outside the clauses run.
+pub fn run(s: &mut Session, store: &Store) -> Result<()> {
+    let names = Names::new(store)?;
+    let (defs, main) = program(store, &names)?;
+    let was = std::mem::replace(&mut s.symbolic, true);
+    let mut go = || -> Result<()> {
+        s.compile(&defs)?;
+        pinned(s, store, &names)?;
+        if !main.is_empty() {
+            s.eval(&main)?;
+        }
+        Ok(())
+    };
+    let r = go();
+    s.symbolic = was;
+    r
+}
+
 // ---------------------------------------------------------------- checking
 
 /// Each clause of a source, its code with each reference put back as the
 /// path of the word its first identity names, found in the store (or among
 /// the core's words), is its expanded Low Stack: the store's code says what
-/// march8 compiled, and every identity in it names a word. The count of
-/// clauses checked.
+/// march8 compiled, and every identity in it names a word. And the program
+/// so put back compiles, each name finding the words its hashes pin. The
+/// count of clauses checked.
 pub fn verify(src: &str) -> Result<usize> {
-    let (store, mut names) = build_named(src)?;
-    for (p, w) in store.words() {
-        names.insert(w.code, p);
-    }
+    let (store, core_names) = build_named(src)?;
+    let names = Names::with(&store, core_names);
     let mut s = Session::new();
     s.compile(src)?;
     let symbols = Symbols::standard();
@@ -969,79 +1210,20 @@ pub fn verify(src: &str) -> Result<usize> {
         let low = lowered
             .get(path.as_str())
             .ok_or(format!("no clauses of `{path}`"))?;
-        // A member of a group: the group, so `^k` names its member k.
-        let group = store
-            .objects
-            .get(&w.code)
-            .and_then(|b| b.strip_prefix(b"march8/member/v1\n".as_slice()))
-            .map(|b| b[..32].to_vec());
         for c in &w.clauses {
-            let bytes = store
-                .objects
-                .get(&c.code)
-                .ok_or("a clause's code missing")?;
-            let code = std::str::from_utf8(&bytes[b"march8/clause/v1\n".len()..])?;
-            let name = |item: &str| -> Result<String> {
-                let id: Identity = if let Some(k) = item.strip_prefix('^') {
-                    let g = group.as_ref().ok_or("`^` outside a group")?;
-                    let mut b = b"march8/member/v1\n".to_vec();
-                    b.extend(g);
-                    b.extend(k.parse::<u64>()?.to_le_bytes());
-                    Sha256::digest(&b).into()
-                } else if let Some(h) = item.strip_prefix('#') {
-                    let mut id = [0u8; 32];
-                    for (i, b) in id.iter_mut().enumerate() {
-                        *b = u8::from_str_radix(&h[2 * i..2 * i + 2], 16)?;
-                    }
-                    id
-                } else if let Some(p) = item.strip_prefix(['=', '?']) {
-                    return Ok(p.to_string());
-                } else {
-                    return Err(format!("`{item}` in a reference").into());
-                };
-                Ok(names
-                    .get(&id)
-                    .ok_or(format!("`{item}` names no word"))?
-                    .clone())
-            };
-            let back = unreferenced(code, &mut |items: &str| {
-                let paths = items.split(' ').map(name).collect::<Result<Vec<_>>>()?;
-                Ok(paths[0].clone())
-            })?;
+            let back = names.code(&store, &path, w, c)?.text;
             if !low.contains(&back) {
                 return Err(format!("`{path}`: {back}\n is none of\n {low:?}").into());
             }
             n += 1;
         }
     }
+    let (defs, _) = program(&store, &names)?;
+    let mut s = Session::new();
+    s.symbolic = true;
+    s.compile(&defs)?;
+    pinned(&s, &store, &names)?;
     Ok(n)
-}
-
-/// Code with each reference, `'@{…}'` or `@{…}`, put back as the path
-/// `path` gives for what it holds.
-fn unreferenced(code: &str, path: &mut dyn FnMut(&str) -> Result<String>) -> Result<String> {
-    let mut out = String::new();
-    let mut rest = code;
-    while let Some(i) = rest.find("@{") {
-        let quoted = i > 0 && rest.as_bytes()[i - 1] == b'\'';
-        let start = if quoted { i - 1 } else { i };
-        let close = rest[i..].find('}').ok_or("a reference unclosed")? + i;
-        let end = if quoted { close + 2 } else { close + 1 };
-        out.push_str(&rest[..start]);
-        let p = path(&rest[i + 2..close])?;
-        let none = Symbols::parse("").expect("an empty table");
-        if read::read_symbolic(&p, &none)
-            .is_ok_and(|t| t.len() == 1 && t[0].tok == Tok::Name(p.as_str().into()))
-            && !p.contains('\'')
-        {
-            out.push_str(&p);
-        } else {
-            read::quote(&p, &mut out);
-        }
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -1111,6 +1293,82 @@ mod tests {
         assert_eq!(verify("ping: 1 pong ;\npong: 2 ping ;\n").unwrap(), 2);
         let c = build("ping: 1 pong ;\npong: 3 ping ;\n").unwrap();
         assert_ne!(word(&a, "ping").code, word(&c, "ping").code);
+    }
+
+    #[test]
+    fn a_store_runs_as_its_file_does() {
+        // STORE.md 9, step 2: the words defined from their code, `main`
+        // run, and the stack left as the file leaves it.
+        let src = "-- Squares.\nsq: dup * ;\nquad: sq sq ;\n\n3 quad\nmath.twice: dup + ;\n10 math.twice\n";
+        let mut text = Session::new();
+        text.eval(src).unwrap();
+        let mut stored = Session::new();
+        run(&mut stored, &build(src).unwrap()).unwrap();
+        assert_eq!(stored.show(), text.show());
+        assert_eq!(stored.show(), "<2> 81 20");
+    }
+
+    #[test]
+    fn lower_compiles_from_its_store_as_from_its_file() {
+        // The code `main` compiles to, the instances it applies by their
+        // content identities among it, is the same.
+        let mut text = Session::new();
+        let (from_text, _) = text.compile(LOWER).unwrap();
+        let st = build(LOWER).unwrap();
+        let names = Names::new(&st).unwrap();
+        let (defs, main) = program(&st, &names).unwrap();
+        let mut stored = Session::new();
+        stored.symbolic = true;
+        stored.compile(&defs).unwrap();
+        pinned(&stored, &st, &names).unwrap();
+        let (from_store, _) = stored.compile(&main).unwrap();
+        assert!(!from_text.is_empty());
+        assert_eq!(from_store, from_text);
+    }
+
+    #[test]
+    fn a_version_the_store_no_longer_has_is_refused() {
+        // `sq` changed without carrying to `quad`, which still pins the
+        // `sq` it was defined with: until old versions are kept, refused.
+        let mut st = build("sq: dup * ;\nquad: sq sq ;\n3 quad\n").unwrap();
+        let other = build("sq: dup + ;\n").unwrap();
+        let sq = st.root.get(&"sq".to_string()).cloned();
+        let new = other.root.get(&"sq".to_string()).unwrap().clone();
+        st.objects.extend(other.objects.clone());
+        st.root.insert("sq".into(), new);
+        let e = run(&mut Session::new(), &st).unwrap_err().to_string();
+        assert!(e.contains("`quad` applies `sq` as it was"), "{e}");
+        st.root.insert("sq".into(), sq.unwrap());
+        assert!(run(&mut Session::new(), &st).is_ok());
+    }
+
+    #[test]
+    fn a_name_that_finds_other_words_than_pinned_is_refused() {
+        // `go` in `app.f` finds `app.go` and, by the import, `b.go`. The
+        // import taken away without carrying, `go` finds `app.go` alone.
+        let src = "b.go: < string >. drop 1 ;\napp.import#: [| b.* |] ;\n\
+                   app.go: < i64 >. drop 2 ;\napp.f: go ;\n";
+        let mut st = build(src).unwrap();
+        assert_eq!(word(&st, "app.f").clauses[0].refs, ["go"]);
+        assert!(run(&mut Session::new(), &st).is_ok());
+        let Some(Entry::Space(mut app)) = st.root.get(&"app".to_string()).cloned() else {
+            panic!("no namespace `app`")
+        };
+        app.remove(&"import#".to_string());
+        st.root.insert("app".into(), Entry::Space(app));
+        let e = run(&mut Session::new(), &st).unwrap_err().to_string();
+        assert!(
+            e.contains("`app.f` applies `go`, which finds other words"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_store_made_with_another_core_is_refused() {
+        let mut st = build("3 4 +\n").unwrap();
+        st.root.insert(CORE_ID.into(), Entry::Id([0; 32]));
+        let e = run(&mut Session::new(), &st).unwrap_err().to_string();
+        assert!(e.contains("another core"), "{e}");
     }
 
     #[test]

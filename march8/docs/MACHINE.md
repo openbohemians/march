@@ -1415,7 +1415,11 @@ comment and names as written kept beside it as labels; the code outside
 the clauses is the word `main`. `march8 store export STORE` writes it out
 as text, the file again; `march8 store check FILE` puts each clause's
 hashes back as the names of the words they are and compares that with
-march8's Low Stack (`src/store.rs`).
+march8's Low Stack (`src/store.rs`). `march8 FILE.store` runs a store as
+its file would run (STORE.md 11): the program read from the code alone,
+each name put back from its hashes and checked to find exactly the words
+they pin, then `main` run; `march8 store lower STORE` writes that
+program.
 
 ## Errors
 
@@ -1674,8 +1678,9 @@ repo's root.
   definition's identity is the store's (doc/design/STORE.md, decided and
   its first step built 2026-12-03): pinned, as Unison, each name resolved
   where it is defined to the family as it is then, so a new clause makes
-  new identities. march8 still compiles from text; running and compiling
-  from the store is STORE.md's step 2.
+  new identities. A store runs from its code (STORE.md 11); compiled
+  code kept between runs by the identities of the words it came from, so
+  only what changed is compiled again, is not built.
 - **OR between whole contexts.** A union is one slot's: `< num num >` takes
   an i64 and an f64 together, and `< i64 i64 >` or `< f64 f64 >` as one
   context is not built.

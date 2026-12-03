@@ -79,10 +79,14 @@ const USAGE: &str =
                               comment beside it; prints the store's identity
        march8 store export STORE
                               writes STORE out as text, its words in their order
+       march8 store lower STORE
+                              writes the program STORE compiles: Low Stack read from its
+                              code, each name put back from its hashes
        march8 store check FILE
                               checks that each clause's code in FILE's store, its names put
                               back, is march8's Low Stack for it
-       FILE                   High Stack, or Low Stack if it ends in `.s4`
+       FILE                   High Stack, Low Stack if it ends in `.s4`, or a store if it
+                              ends in `.store`, its words defined and its `main` run
        --symbolic             reads the sources after it as Low Stack";
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -104,7 +108,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.peek().map(String::as_str) == Some("store") {
         args.next();
         let rest: Vec<String> = args.collect();
-        let usage = "usage: march8 store add FILE STORE | export STORE | check FILE";
+        let usage = "usage: march8 store add FILE STORE | export STORE | lower STORE | check FILE";
         let hex = |id: [u8; 32]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
         match rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
             ["add", file, store] => {
@@ -116,6 +120,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ["export", store] => {
                 let st = march8::store::Store::load(std::path::Path::new(store))?;
                 print!("{}", st.export(true));
+            }
+            ["lower", store] => {
+                let st = march8::store::Store::load(std::path::Path::new(store))?;
+                let names = march8::store::Names::new(&st)?;
+                let (defs, main) = march8::store::program(&st, &names)?;
+                print!("{defs}{main}");
             }
             ["check", file] => {
                 let src = std::fs::read_to_string(file)?;
@@ -185,6 +195,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(());
+            }
+            // A store runs as its file would (doc/design/STORE.md 11).
+            path if path.ends_with(".store") => {
+                let st = march8::store::Store::load(std::path::Path::new(path));
+                let r = st.and_then(|st| march8::store::run(&mut s, &st));
+                ran = true;
+                flush(&mut s);
+                r?;
+                continue;
             }
             // A `.s4` file is Low Stack, Symbolic Forth (Thomas, 2026-10-21).
             path => {

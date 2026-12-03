@@ -1,7 +1,8 @@
 # The store
 
 *Drafted 2026-12-02; its questions decided 2026-12-03 (section 8); the
-first step built 2026-12-03 (section 10).*
+first step built 2026-12-03 (section 10), and the second but for
+compiling only what changed (section 11).*
 
 Thomas, 2026-12-02: "One thing we have to do is move away from just seeing
 one file -- unless our programs are going to be all one file? Was that the
@@ -233,7 +234,8 @@ namespace's interface is the hash of the entries it exports.
    by the hashes of what they find, cycles hashed as groups. Tests: the
    export read back gives the same root identity, and each clause's code,
    its hashes put back as names, is march8's Low Stack for it.
-2. `march8 run STORE`, and compiling a namespace from the store.
+2. **Built, but for compiling only what changed** (section 11). `march8
+   run STORE`, and compiling a namespace from the store.
 3. `march8 serve STORE`: the table writes into the store, and the left
    table lists every namespace's words.
 4. Saves kept, undo across sessions, and what changed between two saves.
@@ -315,4 +317,39 @@ What `lower.march` showed (34 KB of text, a 292 KB store):
   together, where its first was, so a file that interleaves two words'
   clauses comes back out with them gathered. `lower.march` does not.
 
-Next: step 2, `march8 run STORE` and compiling from the store.
+## 11. Running from the store
+
+Built 2026-12-03: `march8 FILE.store` runs a store as `march8 FILE` runs a
+file, `--fuel` and the rest as before; `march8 store lower STORE` writes
+the program it compiles.
+
+- **The program is read from the code alone.** Each word's clauses, in the
+  store's order, each reference put back as the path of the word its first
+  identity names in the store, or among the core's words, are compiled as
+  Low Stack; then `main` runs. The text kept as a label is not read.
+- **Compiling by the names put back is compiling by the hashes,** because
+  of a check: once the words are defined, each name put back must find, in
+  the order tried, exactly the words its reference pinned. Refused:
+  - a store made with another core than this march8's;
+  - a reference to a version of a word the store no longer has, "old
+    versions are not kept yet";
+  - a name that finds other words than it was pinned to, as when an
+    import is taken away and the change has not carried.
+- **The cost:** march8's stage finds a word's family by its path, its own
+  clauses then those found after it, so the store gives it paths. A word
+  can be compiled only as the store has it now, not as an old version.
+  Old versions, and words from other stores (section 7), want the stage
+  to name a word by its identity.
+- `lower.march` run from its store on `core.march` prints exactly what
+  the file prints, 27,669 bytes; its `main` compiles to the same code,
+  the instances it applies by the same content identities.
+
+Not yet:
+
+- **Compiling only what changed:** compiled code kept by the identities
+  of the words it was compiled from, between runs.
+- **Errors from compiling a store** point into the Low Stack it was read
+  as, not into text.
+- **A namespace compiled alone,** without the rest of the store.
+
+Next: step 3, `march8 serve STORE`.

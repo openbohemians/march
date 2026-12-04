@@ -160,10 +160,6 @@ textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; ov
   font: 13px/1.5 var(--mono); background: var(--code); padding: 6px 10px; border-radius: 6px;
   white-space: pre-wrap; margin: 0 0 6px;
 }
-/* A namespace's page. */
-.chips { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-height: 28px; }
-.chip { font: 12.5px var(--mono); padding: 1px 8px; border-radius: 5px; background: var(--code); cursor: pointer; }
-.chip.quiet { cursor: default; color: var(--muted); background: transparent; border: 1px dashed var(--line); }
 .list { border-collapse: collapse; margin-top: 2px; }
 .list th, .list td { border: 1px solid var(--rule); padding: 3px 10px; text-align: left; vertical-align: top; }
 .list th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--code); }
@@ -232,6 +228,12 @@ textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; ov
 .clauses tr.draft td.edit:empty::before { content: attr(data-holder); color: var(--muted); }
 .clauses tr.fails td { color: var(--bad); }
 .clauses td.quiet { color: var(--muted); }
+/* A namespace in the table, pressed to show its own table; above the table,
+   the path to the namespace it shows. */
+.clauses tr.space td { cursor: pointer; }
+.clauses tr.space td[data-col="word"]::after { content: " ›"; color: var(--muted); }
+.words .head .where { margin: 0; font-size: 13px; }
+.where b { color: var(--fg); font-weight: 600; }
 .clauses tr.here td { background: var(--pick); color: var(--accent); }
 /* A cell the program's clause is edited in, and one being edited: all of
    it, on as many lines as it takes. */
@@ -296,6 +298,11 @@ const EDITS = ["names", "takes", "context", "body", "comment"];
 let listing = (store && store.getItem("march8.listing")) || "word";
 if (!BY.includes(listing)) listing = "word";
 let scope = "main";
+// The namespace whose map the table shows, by its path from main or from
+// the core, "" for main or the core itself (doc/design/VIEWS.md 12); and the
+// word whose clause the cursor was in, the table following the cursor into
+// another namespace when it moves into a word of one.
+let within = "", placed = null;
 // The cell being edited: its clause's key, its column, its cell and what it
 // said; whether the table is to be made again once it is done; and names
 // given a clause that nothing of it uses yet, by its key.
@@ -497,18 +504,25 @@ function family(t, c, link = true) {
   return h + `</tbody></table></div>`;
 }
 
-// The words table: a row for each clause, of the program or of the core,
-// its word, the names of its inputs, what it takes, its condition, what it
-// leaves, its body and the comment above it. "by …" puts that column first
-// and groups the rows by it, the groups in the order first defined, blank
-// last, the rows of each as defined. A row is a link to its clause; the row
-// of the clause the cursor is in is marked. A cell of the program's is
-// edited in place (doc/design/VIEWS.md 10).
+// The words table: one namespace's map, a row for each of its entries
+// (doc/design/VIEWS.md 12). First its imports and exports, their names the
+// body; then a row for each clause of its words, of the program or of the
+// core, its word, the names of its inputs, what it takes, its condition,
+// what it leaves, its body and the comment above it; last a row for each
+// namespace in it, pressed to step into its map. "by …" puts that column
+// first and groups the clauses by it, the groups in the order first
+// defined, blank last, the rows of each as defined. A row is a link to its
+// clause; the row of the clause the cursor is in is marked, or the row of
+// the namespace it is in. A cell of the program's is edited in place
+// (doc/design/VIEWS.md 10).
 function words(c) {
   const isCore = scope === "core";
   const src = isCore ? core : data;
-  const rows = src ? rowsOf(src, isCore) : [];
-  const key = JSON.stringify([scope, listing, !!src, rows, [...pending], draft]);
+  const all = src ? rowsOf(src, isCore) : [];
+  const lists = src && !isCore ? listsOf(within) : [];
+  const rows = [...lists, ...withDraft(grouped(all.filter(r => r.ns === within), listing)),
+    ...(src ? spacesOf(src, isCore, within) : [])];
+  const key = JSON.stringify([scope, within, listing, !!src, rows, [...pending], draft]);
   // A cell being edited keeps its place: the table waits until it is done.
   if (key !== listed && editing) behind = true;
   else if (key !== listed) {
@@ -519,6 +533,7 @@ function words(c) {
       `<span class="switch">` + items.map(([k, label]) => `<button data-${attr}="${k}"${k === on ? ` class="on"` : ""}>${label}</button>`).join("") + `</span>`;
     let h = `<div class="head">`
       + choice("scope", [["main", "main"], ["core", "core"]], scope)
+      + (within ? whereIn(within, isCore) : "")
       + choice("listing", BY.map(k => [k, `by ${k}`]), listing)
       + (isCore ? "" : `<button class="add add-word" data-new="word" title="Add a word, after the word the cursor is in">+ word</button>`
         + `<button class="add" data-new="context" title="Add a context to the word the cursor is in, below its clause">+ context</button>`
@@ -531,10 +546,14 @@ function words(c) {
     else {
       h += `<table class="list clauses"><colgroup>${cols.map(k => `<col class="col-${k}">`).join("")}</colgroup>`
         + `<thead><tr>${cols.map(k => `<th>${k}</th>`).join("")}</tr></thead><tbody>`;
-      for (const r of withDraft(grouped(rows, listing))) {
-        const cls = [r.first ? "first" : "", r.fails ? "fails" : "", r.draft ? "draft" : ""].filter(Boolean).join(" ");
-        const link = isCore ? `data-core-word="${esc(r.name)}" data-item="c:${esc(r.name)}"`
-          : r.draft ? `data-key="${DRAFT}"` : `data-at="${r.to}" data-item="u:${r.at}" data-key="${esc(r.key)}"`;
+      for (const r of rows) {
+        const cls = [r.first ? "first" : "", r.fails ? "fails" : "", r.draft ? "draft" : "", r.space !== undefined ? "space" : ""]
+          .filter(Boolean).join(" ");
+        const link = r.space !== undefined ? `data-space="${esc(r.space)}"${isCore ? ` data-core="1"` : ""} data-item="s:${esc(r.space)}"`
+          : isCore ? `data-core-word="${esc(r.name)}" data-item="c:${esc(r.name)}"`
+          : r.draft ? `data-key="${DRAFT}"`
+          : r.list ? `${r.at ? `data-at="${r.at}" ` : ""}data-item="${esc(r.key)}" data-key="${esc(r.key)}"`
+          : `data-at="${r.to}" data-item="u:${r.at}" data-key="${esc(r.key)}"`;
         h += `<tr ${link}${cls ? ` class="${cls}"` : ""}>`;
         for (const k of cols) h += cell(r, k, k === listing && !r.first, isCore);
         h += `</tr>`;
@@ -544,9 +563,18 @@ function words(c) {
     wordsEl.innerHTML = h + `</div>`;
   }
   let here = isCore ? (pick && pick.word ? `c:${pick.word}` : null) : !pick && c ? `u:${c.at}` : null;
-  // The cursor in the code outside the clauses: main's row.
-  const m = !isCore && !pick ? rows.find(r => r.main !== undefined) : null, at = ed.selectionStart;
+  // The cursor in the code outside the clauses: main's row; in a namespace's
+  // imports or exports, their row.
+  const m = !isCore && !pick ? all.find(r => r.main !== undefined) : null, at = ed.selectionStart;
   if (m && m.spans.some(x => at >= x.from && at <= x.to)) here = `u:${m.at}`;
+  const l = !isCore && !pick ? lists.find(r => r.span && at >= r.span.from && at <= r.span.to) : null;
+  if (l) here = l.key;
+  // Its word in a namespace below this one: that namespace's row.
+  const mine = here && all.find(r => (isCore ? `c:${r.name}` : `u:${r.at}`) === here);
+  if (mine && mine.ns !== within && (!within || mine.ns.startsWith(within + "."))) {
+    const rest = within ? mine.ns.slice(within.length + 1) : mine.ns;
+    here = `s:${within ? within + "." : ""}${rest.split(".")[0]}`;
+  }
   let first = true;
   for (const tr of wordsEl.querySelectorAll("tr[data-item]")) {
     const on = tr.dataset.item === here;
@@ -572,25 +600,31 @@ const NOTHING = "\u0000";
 
 // A cell of the words table: its first line, all of it on hover. One a
 // clause of the program's is edited in says so; names that nothing uses yet
-// are shown apart, as the text has no place for them.
+// are shown apart, as the text has no place for them. Imports or exports
+// not given say what holds without them.
 function cell(r, col, blank, isCore) {
   const names = col === "names" && pending.has(r.key) ? pending.get(r.key).join(" ") : null;
   const v = names ?? r[col];
+  const space = r.space !== undefined, unsaid = !!r.list && col === "body" && !v;
   // A word's name is edited only in a store, which renames it everywhere.
-  const edits = r.draft ? EDITS.includes(col) || (col === "word" && draft.kind === "word")
+  const edits = space ? false
+    : r.list ? col === "body"
+    : r.draft ? EDITS.includes(col) || (col === "word" && draft.kind === "word")
     : r.main === undefined ? EDITS.includes(col) || (col === "word" && !!stored && !blank)
     : (col === "body" && r.main <= 1) || (col === "comment" && r.main === 1);
   const bad = r.draft && col === "word" && draft.problem;
   const cls = [!isCore && edits ? "edit" : "", col === listing ? "group" : "", names !== null ? "pending" : "",
-    !blank && v === NOTHING ? "quiet" : "", bad ? "bad" : ""];
+    (!blank && v === NOTHING) || unsaid || (space && col === "body") ? "quiet" : "", bad ? "bad" : ""];
   const title = bad ? ` title="${esc(draft.problem)}"`
     : r.draft ? ` title="Enter adds it; Escape leaves it unwritten"`
+    : space ? ` title="Its own table: pressed, the table shows it"`
+    : r.list && col === "body" ? ` title="${esc(LISTS[r.list])}"`
     : col === "word" && edits ? ` title="${esc(RENAMES)}"`
     : names !== null ? ` title="${esc(PENDING)}"`
     : col === "body" && r.main > 1 ? ` title="${esc(SPREAD)}"`
     : !blank && v && v !== NOTHING ? ` title="${tip(v)}"` : "";
   const holder = r.draft && edits ? ` data-holder="${HOLDERS[col]}"` : "";
-  const shown = blank || !v ? "" : v === NOTHING ? "none" : firstLine(v);
+  const shown = unsaid ? UNSAID[r.list] : blank || !v ? "" : v === NOTHING ? "none" : firstLine(v);
   const on = cls.filter(Boolean).join(" ");
   return `<td data-col="${col}"${blank ? ` data-blank="1"` : ""}${on ? ` class="${on}"` : ""}${title}${holder}>${esc(shown)}</td>`;
 }
@@ -600,7 +634,7 @@ const HOLDERS = { word: "its name", names: "names", takes: "what it takes", cont
 // The rows with the one being added among them: below the row it was asked
 // from, or after the word it follows, or last.
 function withDraft(list) {
-  if (!draft || listing !== "word" || scope !== "main") return list;
+  if (!draft || listing !== "word" || scope !== "main" || draft.ns !== within) return list;
   const v = draft.values, word = draft.kind === "word";
   const r = { key: DRAFT, name: word ? v.word : draft.name, word: word ? v.word : draft.name,
     names: v.names, takes: v.takes, context: v.context, leaves: "", body: v.body, comment: v.comment,
@@ -609,8 +643,14 @@ function withDraft(list) {
   if (i < 0 && draft.anchor) i = list.map(x => x.name).lastIndexOf(draft.anchor);
   return [...list.slice(0, i < 0 ? list.length : i + 1), r, ...list.slice(i < 0 ? list.length : i + 1)];
 }
-const RENAMES = "Enter renames it in the store, wherever it is applied; a path moves it to "
-  + "another namespace. The text must be saved first.";
+const RENAMES = "Enter renames it in the store, wherever it is applied; a path from main, "
+  + "fmt.pad, moves it to that namespace. The text must be saved first.";
+const LISTS = {
+  "import#": "Names, in order: a word, or all a namespace exports, math.*. Enter writes them; "
+    + "the core is imported last whatever they are.",
+  "export#": "The names of its words that may be reached from outside it. Enter writes them.",
+};
+const UNSAID = { "import#": "none: the core only", "export#": "all its words" };
 const PENDING = "Kept once the condition or the body uses them, beginning with |. "
   + "Until there is a store, the text has no place for a name nothing uses.";
 const SPREAD = "What the file runs is written in more than one place in it, between its clauses, "
@@ -619,11 +659,70 @@ const SPREAD = "What the file runs is written in more than one place in it, betw
 // The rows, made again only when the views are.
 let rowCache = null;
 function rowsOf(src, isCore) {
-  if (!rowCache || rowCache.src !== src) rowCache = { src, rows: clauseRows(src, isCore) };
+  if (!rowCache || rowCache.src !== src) rowCache = { src, rows: clauseRows(src, isCore), lists: new Map() };
   return rowCache.rows;
 }
 const rowOf = key => (key === DRAFT ? (draft ? withDraft([]).find(r => r.draft) : null)
-  : rowCache ? rowCache.rows.find(r => r.key === key) : null);
+  : !rowCache ? null
+  : rowCache.rows.find(r => r.key === key) || [...rowCache.lists.values()].flat().find(r => r.key === key) || null);
+
+// The namespace a word of the program's is in, "" for main.
+const nsOfWord = name => {
+  const r = data ? rowsOf(data, false).find(r => r.name === name) : null;
+  return r ? r.ns : "";
+};
+// A name typed in a namespace's table: a bare one is that namespace's; one
+// with a dot is a path from main, as the text writes a definition's head.
+const pathIn = (ns, typed) => (!typed || !ns || typed.includes(".") ? typed : `${ns}.${typed}`);
+
+// A namespace's imports and exports, a row each, their names its body;
+// main has no exports, as nothing is outside it to reach them.
+function listsOf(ns) {
+  if (!rowCache.lists.has(ns)) {
+    const x = data.spaces.find(s => s.path === ns);
+    rowCache.lists.set(ns, (ns ? ["import#", "export#"] : ["import#"]).map(list => {
+      const names = x ? x[list === "import#" ? "imports" : "exports"] : null;
+      const name = `${ns ? ns + "." : ""}${list}`;
+      const d = names ? defSpan(`${name}:`) : null;
+      const body = names ? names.join(" ") : "";
+      return {
+        key: `list:${name}`, list, ns, name, word: list, names: "", takes: "", context: "", leaves: "",
+        body, comment: "", first: true, at: d ? posOf(d.from) : null, span: d ? { from: d.from, to: d.semi + 1 } : null,
+        cells: { names: "", takes: "", context: "", body, comment: "", used: { context: false, body: false } },
+      };
+    }));
+  }
+  return rowCache.lists.get(ns);
+}
+
+// The namespaces just in one, a row each, in the order first defined, what
+// each holds as its body: pressed, the table steps into its map.
+function spacesOf(src, isCore, at) {
+  const rows = rowsOf(src, isCore), paths = new Set();
+  const add = p => p.split(".").forEach((_, i, ps) => paths.add(ps.slice(0, i + 1).join(".")));
+  for (const r of rows) if (r.ns) add(r.ns);
+  if (!isCore) for (const s of src.spaces) if (s.path) add(s.path);
+  const just = (p, under) => (under ? p.startsWith(under + ".") && !p.slice(under.length + 1).includes(".") : !!p && !p.includes("."));
+  const count = (n, one) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : "");
+  return [...paths].filter(p => just(p, at)).map(p => {
+    const body = [count(new Set(rows.filter(r => r.ns === p).map(r => r.name)).size, "word"),
+      count([...paths].filter(q => just(q, p)).length, "namespace")].filter(Boolean).join(", ");
+    return { key: `space:${p}`, space: p, ns: at, name: p, word: p.slice(at ? at.length + 1 : 0), names: "",
+      takes: "", context: "", leaves: "", body: body || "nothing yet", comment: "", first: true };
+  });
+}
+
+// The path to the namespace the table shows, after main or the core: each
+// namespace on the way a link to its table.
+function whereIn(path, isCore) {
+  const parts = path.split(".");
+  const links = parts.map((part, i) => {
+    const to = parts.slice(0, i + 1).join(".");
+    return i === parts.length - 1 ? `<b>${esc(part)}</b>`
+      : `<a data-space="${esc(to)}"${isCore ? ` data-core="1"` : ""}>${esc(part)}</a>`;
+  });
+  return `<nav class="crumbs where">› ${links.join(" › ")}</nav>`;
+}
 
 // A row for each clause: one defined again for the same context replaces
 // the one before, in its place, as march8 replaces it. Each is keyed by its
@@ -632,6 +731,10 @@ function clauseRows(src, isCore) {
   const lines = isCore ? null : ed.value.split("\n");
   const written = isCore ? null : textClauses();
   const count = new Map(), clauses = new Map();
+  // Each word's namespace, the core's from below the core, and its name in it.
+  const spaceOf = new Map(src.tables.map(t => [t.name, isCore ? inCore(t.ns || "") : t.ns || ""]));
+  const own = name => (isCore ? name.replace(/^core\./, "") : name);
+  const nsOf = name => spaceOf.get(name) ?? (own(name).includes(".") ? own(name).slice(0, own(name).lastIndexOf(".")) : "");
   for (const k of src.steps) {
     const n = count.get(k.name) || 0;
     count.set(k.name, n + 1);
@@ -645,12 +748,14 @@ function clauseRows(src, isCore) {
     const guards = k.sig ? k.sig.guards : [];
     // The values its inputs must equal, the conditions before its tests.
     const values = k.context ? k.context.conditions.slice(0, k.context.conditions.length - guards.length) : [];
+    const ns = nsOf(k.name);
     return {
       at: k.at,
       to: now ? now.at : k.at,
       key,
       name: k.name,
-      word: isCore ? k.name.replace(/^core\./, "") : k.name,
+      ns,
+      word: ns ? own(k.name).slice(ns.length + 1) : own(k.name),
       names: cells.names,
       takes: k.context ? k.context.inputs.join(" ") || NOTHING : "",
       context: [...values, cells.context].filter(Boolean).join("  "),
@@ -682,7 +787,7 @@ function mainRow(lines) {
   const body = spans.map(x => t.slice(x.from, x.to)).join("\n");
   const comment = one ? commentAbove(lines, at[0]).text : "";
   return {
-    at, to: at, key: MAIN, name: "main", word: "main", names: "", takes: NOTHING, context: "", leaves: "",
+    at, to: at, key: MAIN, name: "main", ns: "", word: "main", names: "", takes: NOTHING, context: "", leaves: "",
     body, comment, fails: false, main: spans.length, spans,
     cells: { names: "", takes: "", context: "", body, comment, used: { context: false, body: false } },
   };
@@ -878,8 +983,8 @@ const shortName = w => (w.ns ? w.name.slice(w.ns.length + 1) : w.name);
 
 const inCore = ns => (ns === "core" ? "" : ns.startsWith("core.") ? ns.slice(5) : ns);
 
-// The namespaces a word or a namespace is in, each a link to its page;
-// nothing for one at the root, the program's or the core's.
+// The namespaces a word is in, each a link to its table; nothing for one
+// at the root, the program's or the core's.
 function crumbs(ns, isCore) {
   const parts = ns ? ns.split(".") : [];
   if (!parts.length) return "";
@@ -889,62 +994,6 @@ function crumbs(ns, isCore) {
     return `<a data-space="${esc(path)}"${isCore ? ` data-core="1"` : ""}>${esc(part)}</a>`;
   });
   return `<nav class="crumbs">${links.join(" › ")} ›</nav>`;
-}
-
-// A namespace's page: what it imports, in order, the core always last; what
-// it exports; and its namespaces. Its words are in the words table. In the
-// form, its imports and exports are fields.
-function spacePage(p) {
-  const src = p.core ? core : data;
-  if (!src) return "";
-  const nsOf = w => (p.core ? inCore(w.ns) : w.ns);
-  const parent = p.space.includes(".") ? p.space.slice(0, p.space.lastIndexOf(".")) : "";
-  const label = p.space ? p.space.split(".").pop() : p.core ? "core" : "main";
-  let h = p.space ? crumbs(parent, p.core) : "";
-  h += `<h1>${esc(label)}</h1>`;
-  if (p.core && !p.space) h += `<p class="hint">The core, core.march: every namespace imports it, last. Read only.</p>`;
-  if (!p.core && !p.space) h += `<p class="hint">The program's own namespace, the words of ${esc(fileName)}.</p>`;
-  const x = !p.core && data.spaces.find(x => x.path === p.space);
-  const imports = x && x.imports, exports = x && x.exports;
-  if (!p.core) {
-    if (panel === "form") {
-      h += `<section class="clause space-fields" data-key="space:${esc(p.space)}"><div class="fields">`;
-      h += listField(p.space, "imports", imports);
-      if (p.space) h += listField(p.space, "exports", exports);
-      h += `</div></section>`;
-    } else {
-      h += `<div class="fields"><label>imports</label><div class="chips">`
-        + (imports || []).map(i => `<span class="chip">${esc(i)}</span>`).join("")
-        + `<span class="chip quiet">core, last</span></div>`;
-      if (p.space) {
-        h += `<label>exports</label><div class="chips">`
-          + (exports ? exports.map(e => `<span class="chip">${esc(e)}</span>`).join("") : `<span class="chip quiet">all its words</span>`)
-          + `</div>`;
-      }
-      h += `</div>`;
-    }
-  }
-  if (!p.core && panel === "form") h += `<p><button class="add" data-add="word" data-ns="${esc(p.space)}">+ word</button></p>`;
-  // Its namespaces, one level down.
-  const below = new Set();
-  const all = src.tables.map(nsOf).concat(p.core ? [] : data.spaces.map(x => x.path));
-  for (const n of all) {
-    if (n === p.space || !n) continue;
-    const rest = p.space ? (n.startsWith(p.space + ".") ? n.slice(p.space.length + 1) : null) : n;
-    if (rest) below.add(p.space ? `${p.space}.${rest.split(".")[0]}` : rest.split(".")[0]);
-  }
-  if (below.size) {
-    h += `<h3>Namespaces</h3><div class="chips">`
-      + [...below].map(n => `<span class="chip" data-space="${esc(n)}"${p.core ? ` data-core="1"` : ""}>${esc(n.split(".").pop())}</span>`).join("")
-      + `</div>`;
-  }
-  return h;
-}
-
-function listField(ns, field, items) {
-  const v = items ? items.join(" ") : "";
-  const holder = field === "imports" ? "none: the core only" : "all its words";
-  return `<label>${field}</label><input class="field" data-field="${field}" data-ns="${esc(ns)}" value="${esc(v)}" data-was="${esc(v)}" placeholder="${holder}" spellcheck="false" autocomplete="off" title="Names, in order; Enter writes them">`;
 }
 
 // A word of the core: its table, then its contexts, each as written in
@@ -1004,7 +1053,7 @@ function render() {
   h += `<div class="${data.stale ? "stale" : ""}">`;
   const clauses = c ? data.steps.filter(k => k.name === c.name) : [];
   if (newWord) h += newClause();
-  else if (pick) h += pick.word ? coreWord(pick.word) : spacePage(pick);
+  else if (pick) h += coreWord(pick.word);
   else if (!c) h += `<p class="quiet">No clauses yet. A clause with a signature, <code>sq: &lt; i64 &gt;. dup * ;</code>, shows its stack here.</p>`;
   else if (form) {
     h += formClauses(clauses, c, t);
@@ -1024,6 +1073,19 @@ function render() {
       if (want.s !== undefined) f.setSelectionRange(want.s, want.e);
       refocus = null;
     }
+  }
+  // The cursor moved into a clause of a word in another namespace, or into
+  // main's code, or a namespace's imports or exports: the table goes there.
+  if (scope === "main" && !pick) {
+    const p = cursor(), at = ed.selectionStart;
+    const m = rowsOf(data, false).find(r => r.main !== undefined);
+    const l = data.spaces.flatMap(s => listsOf(s.path)).find(r => r.span && at >= r.span.from && at <= r.span.to);
+    const spot = c && cmp(c.at, p) <= 0 && cmp(p, c.end) <= 0 ? [c.name, nsOfWord(c.name)]
+      : m && m.spans.some(x => at >= x.from && at <= x.to) ? [MAIN, ""]
+      : l ? [l.key, l.ns] : null;
+    const was = placed;
+    placed = spot ? spot[0] : null;
+    if (spot && placed !== was && spot[1] !== within && !editing) within = spot[1];
   }
   words(c);
   // When the cursor moves to another clause, its section into view; a page
@@ -1246,13 +1308,11 @@ async function addNow(job, name) {
   refocus = { key: `${name}#${count}`, field: "body" };
 }
 
-// A namespace's imports or exports, from its field, written into the text as
-// its `import#` or `export#`: the one there replaced, or removed if none are
-// left, or one added before the namespace's first word.
-function writeList(f) {
-  const ns = f.dataset.ns, key = f.dataset.field === "imports" ? "import#" : "export#";
-  const names = f.value.trim().split(/\s+/).filter(Boolean);
-  if (names.join(" ") === f.dataset.was) return;
+// A namespace's imports or exports, from their row's body, written into the
+// text as its `import#` or `export#`: the one there replaced, or removed if
+// none are left, or one added before the namespace's first word.
+function writeList(ns, key, text) {
+  const names = text.trim().split(/\s+/).filter(w => w && w !== "[|" && w !== "|]");
   return inTurn(async () => {
     await settled();
     const head = `${ns ? ns + "." : ""}${key}:`;
@@ -1505,6 +1565,7 @@ function endEdit(save, left = false) {
 function cellProblem(key, col, text) {
   const r = rowOf(key);
   if (!r) return "This clause could not be found.";
+  if (r.list) return null;
   const names = pending.get(key) || r.cells.names.split(/\s+/).filter(Boolean);
   if (key === MAIN && text.trim().startsWith("|"))
     return "main takes nothing, so it has no names to use.";
@@ -1528,9 +1589,10 @@ function saveCell(key, col, text) {
     return;
   }
   if (key === MAIN && col === "body") return inTurn(() => writeMain(text));
-  if (col === "word") return inTurn(() => renameWord(rowOf(key).name, text.trim()));
-  if (col === "comment") return inTurn(() => writeComment(key, text));
   const r = rowOf(key);
+  if (r && r.list) return writeList(r.ns, r.list, text);
+  if (col === "word") return inTurn(() => renameWord(r.name, pathIn(r.ns, text.trim())));
+  if (col === "comment") return inTurn(() => writeComment(key, text));
   if (col === "names" && r && !r.cells.used.context && !r.cells.used.body) {
     if (split(text).length) pending.set(key, split(text));
     else pending.delete(key);
@@ -1610,7 +1672,8 @@ async function writeComment(key, text) {
 }
 
 // A row added: a clause of a word below the row it was asked from, or a
-// new word, after the word the cursor was in, its first cell being edited.
+// new word of the namespace the table shows, after the word the cursor was
+// in, if it is one of its, or else its last; its first cell being edited.
 function startDraft(kind, key = null) {
   if (scope !== "main" || !data) return;
   if (listing !== "word") {
@@ -1620,8 +1683,10 @@ function startDraft(kind, key = null) {
   const r = key ? rowOf(key) : null;
   const c = data.steps.length ? clauseAt(cursor()) : null;
   const values = { word: "", names: "", takes: "", context: "", body: "", comment: "" };
-  draft = kind === "context" && r ? { kind, name: r.name, after: key, values }
-    : { kind: "word", anchor: c ? c.name : null, values, problem: null };
+  const theirs = rowsOf(data, false).filter(x => x.ns === within && x.main === undefined);
+  const last = theirs.length ? theirs.reduce((a, b) => (cmp(a.to, b.to) < 0 ? b : a)).name : null;
+  draft = kind === "context" && r ? { kind, ns: r.ns, name: r.name, after: key, values }
+    : { kind: "word", ns: within, anchor: c && nsOfWord(c.name) === within ? c.name : last, values, problem: null };
   listed = null;
   render();
   startEdit(DRAFT, draft.kind === "word" ? "word" : "takes");
@@ -1637,7 +1702,7 @@ function writeDraft() {
   if (!d) return;
   return inTurn(async () => {
     const v = d.values, split = t => t.trim().split(/\s+/).filter(Boolean);
-    const name = d.kind === "word" ? nameOf(v.word) : d.name;
+    const name = d.kind === "word" ? pathIn(d.ns, nameOf(v.word)) : d.name;
     // A clause of a word with nothing in it is not added.
     if (d.kind === "context" && !Object.values(v).some(x => x.trim())) {
       if (draft === d) draft = null;
@@ -1762,16 +1827,6 @@ viewsEl.addEventListener("click", follow);
 viewsEl.addEventListener("keydown", ev => {
   const f = ev.target;
   if (!f.classList || !f.classList.contains("field")) return;
-  if (f.dataset.ns !== undefined) {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      writeList(f);
-    } else if (ev.key === "Escape") {
-      f.value = f.dataset.was;
-      f.classList.remove("changed");
-    }
-    return;
-  }
   if (f.closest(".new")) {
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
@@ -1812,26 +1867,33 @@ function onAdd(ev) {
 }
 viewsEl.addEventListener("click", onAdd);
 wordsEl.addEventListener("click", onAdd);
-// A namespace or a core word shown, or a namespace in the column opened or
-// closed.
+// A core word shown in the middle; or a namespace's table shown, the
+// program's or the core's.
 function onPick(ev) {
   const el = ev.target.closest("[data-space],[data-core-word]");
   if (!el) return;
   ev.preventDefault();
   adding = null;
-  pick = el.dataset.coreWord
-    ? { word: el.dataset.coreWord, core: true, caret: ed.selectionStart }
-    : { space: el.dataset.space, core: el.dataset.core === "1", caret: ed.selectionStart };
+  if (el.dataset.coreWord) pick = { word: el.dataset.coreWord, core: true, caret: ed.selectionStart };
+  else {
+    if (editing) endEdit(true, true);
+    scope = el.dataset.core === "1" ? "core" : "main";
+    within = el.dataset.space;
+    if (scope === "main") pick = null;
+  }
   render();
 }
 viewsEl.addEventListener("click", onPick);
 wordsEl.addEventListener("click", onPick);
-// The words table: whose words, the program's or the core's; and by which
-// column. Back to the program's, the middle follows the cursor again.
+// The words table: whose words, the program's or the core's, from the top;
+// and by which column. Back to the program's, the middle follows the cursor
+// again.
 wordsEl.addEventListener("click", ev => {
   const s = ev.target.closest("[data-scope]");
   if (s) {
+    if (editing) endEdit(true, true);
     scope = s.dataset.scope;
+    within = "";
     if (scope === "main") pick = null;
     render();
     return;
@@ -1938,6 +2000,7 @@ ed.addEventListener("scroll", () => { gutter.scrollTop = ed.scrollTop; });
 for (const type of ["keyup", "click", "focus"]) {
   ed.addEventListener(type, ev => {
     if (pick && (ev.type === "click" || (ev.type === "keyup" && ed.selectionStart !== pick.caret))) pick = null;
+    if (ev.type === "click") placed = null;
     render();
   });
 }

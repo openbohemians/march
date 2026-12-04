@@ -270,7 +270,8 @@ Built 2026-11-30:
   to its page: `main › math ›` over `cube`. The root is main, the
   program's own namespace (SYMBOLIC-FORTH.md 16), and its page names the
   file. (Later the root left the path, section 10.)
-- **A namespace has a page:** what it imports, in order, the core last,
+- **A namespace has a page** (replaced 2026-12-03 by its table, section
+  12): what it imports, in order, the core last,
   as every namespace imports it; what it exports, or that it exports all
   its words; a table of its words, how many contexts each has and what
   it takes and leaves; and its namespaces, one level down, each a link.
@@ -520,7 +521,8 @@ The path above a word's name no longer begins with the root (Thomas:
 pointless"): a word in a namespace has `math ›` over `sq`, and a word at
 the root, every word of `lower.march`, has none. The root's own page,
 the file's imports and exports, is reached from nowhere now; when a
-file has them, they will want a place.
+file has them, they will want a place. (They have one: a row of main's
+table, section 12.)
 
 ## 11. Next
 
@@ -542,3 +544,65 @@ file has them, they will want a place.
 The head form of TYPES.md 3.18, built for `!` on 2026-10-27 and not
 committed, waits on this: it becomes a question of how a view shows a
 clause that matches a value.
+
+## 12. The table as a namespace's map
+
+Thomas, 2026-12-03, asked how the page should handle namespaces and
+imports and exports. I had them on the namespace's page in the middle,
+as lists that fit none of the table's columns. Thomas: imports and
+exports are "just rows: a word name and the body where the value goes.
+Our code table is essentially just a value of a row in the namespace
+map above it." And "this is sort of where the state comes into play":
+the global store's values (STORE.md 3) will be rows of the same maps.
+
+So the words table shows one namespace's map, a row for each of its
+entries, as the store keeps them (STORE.md 3):
+
+```
+main's table                       math's table
+word      body                     word      body
+import#   math.*                   import#   fmt.*
+main      3 cube                   export#   sq cube
+fmt       1 word                   sq        dup *
+math      2 words, 1 namespace     cube      dup sq *
+                                   geo       1 word
+```
+
+Built 2026-12-03:
+
+- **First a namespace's imports and exports,** their names the body,
+  edited there and written into the text as its `import#:` or
+  `export#:`, emptied, the line gone. Not given, the cell says what
+  holds without them: "none: the core only", "all its words". Main has
+  no exports, as nothing is outside it.
+- **Then a row for each clause of its words,** each word by its own
+  name in it, `sq`, as before; a name typed in a namespace's table is
+  that namespace's, and one with a dot is a path from main, as the text
+  writes a definition's head: `square` renames `math.sq` to
+  `math.square`, `fmt.pad` moves it to `fmt`. `+ word` adds a word to
+  the namespace shown.
+- **Last a row for each namespace in it,** in the order first defined,
+  what it holds as its body, `2 words, 1 namespace`. Pressed, the table
+  steps into its map, and the path to it is above the table,
+  `main core › math › geo`, each namespace on the way a link back; `main`
+  and `core` go to the top. The path above a word's name in the middle,
+  `math ›`, steps the table there too. The core's namespaces, `io` and
+  `case`, are stepped into the same way.
+- **The table follows the cursor:** moved into a clause of a word in
+  another namespace, into main's code, or into a namespace's imports or
+  exports, the table shows that namespace, the row marked. Stepping
+  elsewhere stays until the cursor moves into another word, or the code
+  is clicked. A row of a namespace below the one shown is marked when
+  the cursor is in one of its words.
+- **The namespace's page in the middle is gone,** and the form's fields
+  for imports and exports with it.
+
+To consider (Thomas: "step in for now, but make a note to consider the
+unfolding idea -- that has some nice properties to it if one can
+accordion namespaces selectively"): a namespace's rows unfolded in place
+inside the table above it, each namespace opened or closed on its own,
+so that several can be seen and sorted together, where stepping in shows
+one at a time.
+
+Not yet: values of the global store as rows; names in imports and
+exports kept by hash, so a rename follows them (STORE.md 14).

@@ -45,10 +45,16 @@ pub enum Entry {
     Id(Identity),
 }
 
-/// A word: the identity of its code, which references to it hold, and its
-/// clauses in the order they are tried.
+/// A word's own id: random, given when the word is first added, and kept
+/// while it is renamed, moved or changed (STORE.md 15).
+pub type WordId = [u8; 16];
+
+/// A word: its id, none in a store from before words had them; the
+/// identity of its code, which references to it hold; and its clauses in
+/// the order they are tried.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
+    pub id: Option<WordId>,
     pub code: Identity,
     pub clauses: Vec<Clause>,
 }
@@ -75,11 +81,17 @@ pub enum Applied {
     /// or a name that found none.
     Written(String),
     /// A word of the store's, taken out of the text: where in the text its
-    /// name goes, in bytes; and what of the word's path was not written
-    /// there, `math.` for `sq` written for `math.sq` by an import, or none
-    /// for a word of the clause's own namespace, written by its last part
-    /// wherever the clause is.
-    Word { at: usize, less: Option<String> },
+    /// name goes, in bytes; what of the word's path was not written there,
+    /// `math.` for `sq` written for `math.sq` by an import, or none for a
+    /// word of the clause's own namespace, written by its last part
+    /// wherever the clause is; and the id of the word it was written as,
+    /// which two words with the same code tell apart (STORE.md 15), none in
+    /// a store from before words had ids.
+    Word {
+        at: usize,
+        less: Option<String>,
+        word: Option<WordId>,
+    },
 }
 
 /// What the root's order holds: a word, by its path; a comment on its own;
@@ -153,6 +165,28 @@ pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// A new word's id: random, the clock, the process and a count mixed in as
+/// well, so that two made at once differ.
+fn new_word_id() -> WordId {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let mut h = Sha256::new();
+    let random = std::collections::hash_map::RandomState::new();
+    for k in 0..2u8 {
+        let mut x = random.build_hasher();
+        x.write_u8(k);
+        Digest::update(&mut h, x.finish().to_le_bytes());
+    }
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    Digest::update(&mut h, time.to_le_bytes());
+    Digest::update(&mut h, std::process::id().to_le_bytes());
+    Digest::update(&mut h, MADE.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    h.finalize()[..16].try_into().expect("16 bytes")
 }
 
 /// A time in seconds since 1970 as a date and time in UTC,
@@ -302,12 +336,11 @@ impl Store {
             _ => Vec::new(),
         };
         let mut written = HashSet::new();
-        let paths: HashMap<Identity, String> =
-            self.words().into_iter().map(|(p, w)| (w.code, p)).collect();
+        let names = Names::with(&self.root, HashMap::new());
         let clauses = |p: &str, w: &Word, out: &mut String| {
             for c in &w.clauses {
                 commented(&c.comment, out);
-                out.push_str(&shown(&self.objects, &paths, p, w, c));
+                out.push_str(&shown(&self.objects, &names, p, w, c));
                 out.push('\n');
             }
         };
@@ -368,10 +401,13 @@ pub fn words_of(root: &Namespace) -> Vec<(String, &Word)> {
 /// saving do: made from `src`, carrying on the saves of the store there,
 /// if there is one, and saved. Nothing an earlier save reaches is lost.
 pub fn add(path: &std::path::Path, src: &str) -> Result<Store> {
-    let mut st = build(src)?;
-    if path.exists() {
-        st = st.after(Store::load(path)?);
-    }
+    let mut st = match path.exists() {
+        true => {
+            let old = Store::load(path)?;
+            build_on(src, &old)?.after(old)
+        }
+        false => build(src)?,
+    };
     st.save(path)?;
     Ok(st)
 }
@@ -449,7 +485,7 @@ pub fn renamed(mut st: Store, from: &str, to: &str) -> Result<Store> {
         true => format!("; `{last}` is a word of the core's as well"),
         false => String::new(),
     };
-    let back = build(&st.export(true))
+    let back = build_on(&st.export(true), &st)
         .map_err(|e| format!("renamed, the program would not compile{hint}: {e}"))?;
     let codes = |s: &Store| -> BTreeMap<String, Identity> {
         s.words().into_iter().map(|(p, w)| (p, w.code)).collect()
@@ -501,11 +537,12 @@ fn commented(text: &str, out: &mut String) {
 
 // ---------------------------------------------------------------- building
 
-/// A word as it is built: its path, whether the core defines it, and its
-/// clauses.
+/// A word as it is built: its path, whether the core defines it, its id,
+/// none for the core's, and its clauses.
 struct Built {
     path: Rc<str>,
     core: bool,
+    id: Option<WordId>,
     clauses: Vec<Draft>,
 }
 
@@ -542,14 +579,23 @@ enum Found {
 /// A source read into a store: compiled, not run, so that each name its
 /// clauses apply is expanded as running it would, then each clause's code
 /// made and its words' identities found, the words that apply each other
-/// as one group.
+/// as one group. Each word is given a new id.
 pub fn build(src: &str) -> Result<Store> {
-    Ok(build_named(src)?.0)
+    Ok(build_named(src, None)?.0)
+}
+
+/// A source read into a store as `build` reads it, each word at a path a
+/// word of `old` is at keeping that word's id: the text names words by
+/// their paths, and a word's path in the store it is read into says which
+/// word it is. A word whose name changed in the text, its code the same,
+/// keeps its id too (STORE.md 15).
+pub fn build_on(src: &str, old: &Store) -> Result<Store> {
+    Ok(build_named(src, Some(old))?.0)
 }
 
 /// A store built, and the core's words by their identities, which the
 /// store does not keep.
-fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
+fn build_named(src: &str, old: Option<&Store>) -> Result<(Store, HashMap<Identity, String>)> {
     let mut s = Session::new();
     s.compile(src)?;
     let symbols = Symbols::standard();
@@ -574,6 +620,7 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
                 words.push(Built {
                     path: path.clone(),
                     core: is_core,
+                    id: None,
                     clauses: Vec::new(),
                 });
                 defs.push(Vec::new());
@@ -687,6 +734,7 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
         words.push(Built {
             path,
             core: false,
+            id: None,
             clauses: vec![Draft {
                 toks,
                 raw: outside.iter().map(|&i| raw[i].clone()).collect(),
@@ -808,6 +856,67 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
         }
     }
 
+    // Each word of the source's its id (STORE.md 15): the one the word at
+    // its path has in the store it is read into; else, a word at a path
+    // new to that store, the id of one gone from it with the same code,
+    // renamed in the text, the nearest in the order if several are; else a
+    // new one.
+    for w in words.iter_mut().filter(|w| !w.core) {
+        w.id = old.and_then(|st| match st.get(&w.path) {
+            Some(Entry::Word(was)) => was.id,
+            _ => None,
+        });
+    }
+    if let Some(st) = old {
+        let here: HashSet<&str> = words.iter().map(|w| &*w.path).collect();
+        let before: Vec<String> = match st.root.get(&ORDER.to_string()) {
+            Some(Entry::Order(items)) => items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Word(p) => Some(p.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut gone: Vec<(usize, Identity, WordId)> = st
+            .words()
+            .into_iter()
+            .filter(|(p, _)| !here.contains(p.as_str()))
+            .filter_map(|(p, w)| {
+                let place = before.iter().position(|q| *q == p).unwrap_or(usize::MAX);
+                Some((place, w.code, w.id?))
+            })
+            .collect();
+        // The source's words in the order first defined.
+        let mut first = starts.clone();
+        first.sort_by_key(|&(p, _)| (p.line, p.col));
+        let mut now: Vec<usize> = Vec::new();
+        for (_, i) in first {
+            if !now.contains(&i) {
+                now.push(i);
+            }
+        }
+        for (place, &i) in now.iter().enumerate() {
+            if words[i].id.is_some() {
+                continue;
+            }
+            let code = ids[i].expect("every word");
+            let near = gone
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.1 == code)
+                .min_by_key(|(_, g)| g.0.abs_diff(place))
+                .map(|(k, _)| k);
+            if let Some(k) = near {
+                words[i].id = Some(gone.remove(k).2);
+            }
+        }
+    }
+    for w in words.iter_mut().filter(|w| !w.core && w.id.is_none()) {
+        w.id = Some(new_word_id());
+    }
+
     // The root: each word of the source at its path, its order, and the
     // core's identity.
     let mut root = Namespace::new();
@@ -837,7 +946,11 @@ fn build_named(src: &str) -> Result<(Store, HashMap<Identity, String>)> {
         put(
             &mut root,
             &w.path.split('.').collect::<Vec<_>>(),
-            Entry::Word(Word { code: id, clauses }),
+            Entry::Word(Word {
+                id: w.id,
+                code: id,
+                clauses,
+            }),
         )?;
     }
     core_words.sort();
@@ -889,9 +1002,9 @@ fn labelled(c: &Draft, words: &[Built], head: Option<&str>) -> Result<(String, V
     let mut out: Vec<(usize, usize, Option<String>)> = Vec::new();
     let mut refs = Vec::new();
     for r in &c.refs {
-        let path = match r.found.first() {
-            Some(Found::Word(j)) if !words[*j].core => Some(&*words[*j].path),
-            _ => None,
+        let (path, word) = match r.found.first() {
+            Some(Found::Word(j)) if !words[*j].core => (Some(&*words[*j].path), words[*j].id),
+            _ => (None, None),
         };
         let written: Vec<char> = r.written.chars().collect();
         let at = c
@@ -909,7 +1022,11 @@ fn labelled(c: &Draft, words: &[Built], head: Option<&str>) -> Result<(String, V
         match (at, less) {
             (Some(a), Some(less)) => {
                 out.push((a, written.len(), less));
-                refs.push(Applied::Word { at: 0, less: None });
+                refs.push(Applied::Word {
+                    at: 0,
+                    less: None,
+                    word,
+                });
             }
             _ => refs.push(Applied::Written(r.written.to_string())),
         }
@@ -926,7 +1043,7 @@ fn labelled(c: &Draft, words: &[Built], head: Option<&str>) -> Result<(String, V
     text.extend(&chars[k..]);
     let mut taken = out.into_iter().zip(places);
     for r in &mut refs {
-        if let Applied::Word { at, less } = r {
+        if let Applied::Word { at, less, .. } = r {
             let ((_, _, l), p) = taken.next().expect("one place each");
             (*at, *less) = (p, l);
         }
@@ -1233,7 +1350,29 @@ impl Identify for Entry {
             Entry::Space(m) => m.identify(sink),
             Entry::Id(id) => write_tagged(sink, b'I', id),
             Entry::Word(w) => {
-                let mut b = w.code.to_vec();
+                // `U`: with ids (STORE.md 15); `V`, before, without, and so
+                // still written for a word from then; `W`, before that, the
+                // text as written (STORE.md 14).
+                let ids = w.id.is_some()
+                    || w.clauses.iter().any(|c| {
+                        c.refs
+                            .iter()
+                            .any(|r| matches!(r, Applied::Word { word: Some(_), .. }))
+                    });
+                let id = |b: &mut Vec<u8>, id: &Option<WordId>| {
+                    if ids {
+                        match id {
+                            Some(id) => {
+                                b.push(1);
+                                b.extend(id);
+                            }
+                            None => b.push(0),
+                        }
+                    }
+                };
+                let mut b = Vec::new();
+                id(&mut b, &w.id);
+                b.extend(w.code);
                 b.extend((w.clauses.len() as u64).to_le_bytes());
                 for c in &w.clauses {
                     b.extend(c.code);
@@ -1246,19 +1385,18 @@ impl Identify for Entry {
                                 b.push(b'w');
                                 put_bytes(&mut b, name.as_bytes());
                             }
-                            Applied::Word { at, less } => {
+                            Applied::Word { at, less, word } => {
                                 b.push(if less.is_some() { b'p' } else { b'o' });
                                 b.extend((*at as u64).to_le_bytes());
                                 if let Some(less) = less {
                                     put_bytes(&mut b, less.as_bytes());
                                 }
+                                id(&mut b, word);
                             }
                         }
                     }
                 }
-                // `V`: the text without the store's names (STORE.md 14);
-                // `W`, before, the text as written.
-                write_tagged(sink, b'V', &b);
+                write_tagged(sink, if ids { b'U' } else { b'V' }, &b);
             }
             Entry::Order(items) => {
                 let mut b = (items.len() as u64).to_le_bytes().to_vec();
@@ -1297,8 +1435,19 @@ impl Decode for Entry {
                     DecodeError::Malformed("an identity's length")
                 })?))
             }
-            Some(&tag @ (b'V' | b'W')) => {
+            Some(&tag @ (b'U' | b'V' | b'W')) => {
                 let mut r = Reader(read_tagged(input, tag)?);
+                let word_id = |r: &mut Reader| -> std::result::Result<_, DecodeError> {
+                    if tag != b'U' {
+                        return Ok(None);
+                    }
+                    match r.take(1)?[0] {
+                        0 => Ok(None),
+                        1 => Ok(Some(r.take(16)?.try_into().expect("16 bytes"))),
+                        _ => Err(DecodeError::Malformed("a word's id")),
+                    }
+                };
+                let id = word_id(&mut r)?;
                 let code = r.id()?;
                 let n = r.count()?;
                 let mut clauses = Vec::new();
@@ -1314,14 +1463,17 @@ impl Decode for Entry {
                             b'w' => Applied::Written(r.text()?),
                             b'p' => {
                                 let at = r.count()?;
+                                let less = Some(r.text()?);
                                 Applied::Word {
                                     at,
-                                    less: Some(r.text()?),
+                                    less,
+                                    word: word_id(&mut r)?,
                                 }
                             }
                             b'o' => Applied::Word {
                                 at: r.count()?,
                                 less: None,
+                                word: word_id(&mut r)?,
                             },
                             _ => return Err(DecodeError::Malformed("a name's kind")),
                         });
@@ -1342,7 +1494,7 @@ impl Decode for Entry {
                         refs,
                     });
                 }
-                Ok(Entry::Word(Word { code, clauses }))
+                Ok(Entry::Word(Word { id, code, clauses }))
             }
             Some(b'O') => {
                 let mut r = Reader(read_tagged(input, b'O')?);
@@ -1370,17 +1522,19 @@ impl Decode for Entry {
 
 /// Every word a store's code can name, by its identity and by its path:
 /// the store's own, and the core's, which the store does not keep but
-/// records the identity of (STORE.md 6).
+/// records the identity of (STORE.md 6); and the store's own by their ids,
+/// each with its path and its identity.
 pub struct Names {
     path: HashMap<Identity, String>,
     id: HashMap<String, Identity>,
+    word: HashMap<WordId, (String, Identity)>,
 }
 
 impl Names {
     /// The names of a store's words, refused if it was made with another
     /// core than this march8's.
     pub fn new(store: &Store) -> Result<Names> {
-        let (core, core_names) = build_named("")?;
+        let (core, core_names) = build_named("", None)?;
         let key = CORE_ID.to_string();
         if store.root.get(&key) != core.root.get(&key) {
             return Err("the store was made with another core than this march8's".into());
@@ -1392,13 +1546,30 @@ impl Names {
         let mut n = Names {
             path: HashMap::new(),
             id: HashMap::new(),
+            word: HashMap::new(),
         };
-        let words = words_of(root).into_iter().map(|(p, w)| (w.code, p));
+        let words = words_of(root);
+        for (p, w) in &words {
+            if let Some(id) = w.id {
+                n.word.insert(id, (p.clone(), w.code));
+            }
+        }
+        let words = words.into_iter().map(|(p, w)| (w.code, p));
         for (id, p) in core_names.into_iter().chain(words) {
             n.id.insert(p.clone(), id);
             n.path.insert(id, p);
         }
         n
+    }
+
+    /// The path a reference to `code` is put back as: the word it was
+    /// written as, while that word's code is the same; else a word whose
+    /// code it is, one of them where two words' code is the same.
+    fn named(&self, code: &Identity, word: Option<&WordId>) -> Option<&String> {
+        word.and_then(|w| self.word.get(w))
+            .filter(|(_, c)| c == code)
+            .map(|(p, _)| p)
+            .or_else(|| self.path.get(code))
     }
 
     /// A clause's code, each reference put back as the path of the word
@@ -1411,11 +1582,14 @@ impl Names {
         let text = unreferenced(&code, &mut |_| {
             let items = all.next().ok_or("more references than the code had")?;
             let first = &items[0];
+            let as_written = match c.refs.get(refs.len()) {
+                Some(Applied::Word { word, .. }) => word.as_ref(),
+                _ => None,
+            };
             let path = match first.strip_prefix(['=', '?']) {
                 Some(p) => p.to_string(),
                 None => self
-                    .path
-                    .get(&id_of(first)?)
+                    .named(&id_of(first)?, as_written)
                     .ok_or(format!(
                         "`{word}` applies a word as it was, a version the store no longer has"
                     ))?
@@ -1474,13 +1648,7 @@ fn references(objects: &Objects, w: &Word, c: &Clause) -> Result<(String, Vec<Ve
 /// A clause as it is shown: its word's path, then its text with each of
 /// the store's words it applies put back by the path `paths` has for it
 /// now, less what of it was not written there (STORE.md 14).
-fn shown(
-    objects: &Objects,
-    paths: &HashMap<Identity, String>,
-    word: &str,
-    w: &Word,
-    c: &Clause,
-) -> String {
+fn shown(objects: &Objects, names: &Names, word: &str, w: &Word, c: &Clause) -> String {
     let all = references(objects, w, c)
         .map(|(_, all)| all)
         .unwrap_or_default();
@@ -1494,13 +1662,13 @@ fn shown(
         .iter()
         .zip(all.iter().map(Some).chain(std::iter::repeat(None)))
     {
-        let Applied::Word { at, less } = r else {
+        let Applied::Word { at, less, word: id } = r else {
             continue;
         };
         let at = (*at).min(c.text.len());
         out.push_str(c.text.get(k..at).unwrap_or_default());
         let first = items.and_then(|i| i.first()).and_then(|f| id_of(f).ok());
-        match first.and_then(|id| paths.get(&id)) {
+        match first.and_then(|code| names.named(&code, id.as_ref())) {
             Some(p) => out.push_str(written(p, less.as_deref(), word)),
             None => out.push('?'),
         }
@@ -1676,7 +1844,7 @@ pub fn run(s: &mut Session, store: &Store) -> Result<()> {
 
 /// The core's words by their identities, which code names them by.
 pub fn core_names() -> Result<HashMap<Identity, String>> {
-    Ok(build_named("")?.1)
+    Ok(build_named("", None)?.1)
 }
 
 /// What changed from one root to another (STORE.md 13).
@@ -1726,6 +1894,7 @@ fn labels(what: &[&str]) -> String {
         .map(|w| match *w {
             "text" => "its text",
             "comment" => "its comment",
+            "id" => "its id: another word by the same name",
             _ => "the names it applies, as written",
         })
         .collect();
@@ -1875,15 +2044,29 @@ pub fn changes(
     found.changed.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = Vec::new();
 
-    // Renamed or moved: removed and added with the same code.
+    // Renamed or moved: removed and added with the same code. And the ids
+    // of a word renamed in the text, which makes a new word of it, the old
+    // to the new, so that what applies it applies the same word.
     let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut same: HashMap<WordId, WordId> = HashMap::new();
     let mut added: Vec<Option<(String, Word)>> = found.added.into_iter().map(Some).collect();
     for (p, w) in &found.removed {
-        let same = added
-            .iter_mut()
-            .find(|a| a.as_ref().is_some_and(|(_, b)| b.code == w.code));
-        match same.and_then(Option::take) {
-            Some((q, _)) => {
+        // The same word by its id; or, read from text, where a name changed
+        // makes a new word, one with the same code.
+        let by_id = added.iter().position(|a| {
+            a.as_ref()
+                .is_some_and(|(_, b)| w.id.is_some() && b.id == w.id)
+        });
+        let by_code = || {
+            added
+                .iter()
+                .position(|a| a.as_ref().is_some_and(|(_, b)| b.code == w.code))
+        };
+        match by_id.or_else(by_code).and_then(|i| added[i].take()) {
+            Some((q, b)) => {
+                if let (Some(x), Some(y)) = (w.id, b.id) {
+                    same.insert(x, y);
+                }
                 renamed.insert(p.clone(), q.clone());
                 out.push(Change::Renamed(p.clone(), q));
             }
@@ -1897,7 +2080,11 @@ pub fn changes(
     // labels alone. The old names put back as renamed, so a word applying
     // one renamed reads the same.
     let mut was = Names::with(old, core.clone());
-    for p in was.path.values_mut() {
+    let paths = was
+        .path
+        .values_mut()
+        .chain(was.word.values_mut().map(|(p, _)| p));
+    for p in paths {
         if let Some(q) = renamed.get(p) {
             *p = q.clone();
         }
@@ -1912,7 +2099,21 @@ pub fn changes(
                 "comment" => {
                     xs.len() != ys.len() || xs.iter().zip(ys).any(|(x, y)| x.comment != y.comment)
                 }
-                _ => xs.len() != ys.len() || xs.iter().zip(ys).any(|(x, y)| x.refs != y.refs),
+                _ => {
+                    let as_now = |r: &Applied| match r {
+                        Applied::Word { at, less, word } => Applied::Word {
+                            at: *at,
+                            less: less.clone(),
+                            word: word.map(|w| same.get(&w).copied().unwrap_or(w)),
+                        },
+                        r => r.clone(),
+                    };
+                    xs.len() != ys.len()
+                        || xs.iter().zip(ys).any(|(x, y)| {
+                            x.refs.len() != y.refs.len()
+                                || x.refs.iter().map(as_now).ne(y.refs.iter().cloned())
+                        })
+                }
             }
         };
         if a.code != b.code {
@@ -1940,7 +2141,14 @@ pub fn changes(
                 what.push(label);
             }
         }
-        out.push(Change::Labels(p.clone(), what));
+        // Nothing else: another word by the same name; or, applying a word
+        // renamed in the text, the same word by its new id, no change.
+        if what.is_empty() && a.id != b.id {
+            what.push("id");
+        }
+        if !what.is_empty() {
+            out.push(Change::Labels(p.clone(), what));
+        }
     }
 
     // The order of the words, the comments between them, blank lines.
@@ -1997,7 +2205,7 @@ pub fn changes(
 /// so put back compiles, each name finding the words its hashes pin. The
 /// count of clauses checked.
 pub fn verify(src: &str) -> Result<usize> {
-    let (store, core_names) = build_named(src)?;
+    let (store, core_names) = build_named(src, None)?;
     let names = Names::with(&store.root, core_names);
     let mut s = Session::new();
     s.compile(src)?;
@@ -2056,7 +2264,7 @@ mod tests {
         let st = build(LOWER).unwrap();
         let text = st.export(true);
         assert_eq!(text, LOWER);
-        assert_eq!(build(&text).unwrap().identity(), st.identity());
+        assert_eq!(build_on(&text, &st).unwrap().identity(), st.identity());
         let back = Store::from_bytes(&st.to_bytes().unwrap()).unwrap();
         assert_eq!(back.identity(), st.identity());
         assert_eq!(back.export(true), LOWER);
@@ -2073,14 +2281,40 @@ mod tests {
     #[test]
     fn renaming_changes_no_code() {
         let a = build("sq: dup * ;\nquad: sq sq ;\n").unwrap();
-        let b = build("square: dup * ;\nquad: square square ;\n").unwrap();
+        let b = build_on("square: dup * ;\nquad: square square ;\n", &a).unwrap();
         assert_eq!(word(&a, "quad").code, word(&b, "quad").code);
         assert_eq!(word(&a, "sq").code, word(&b, "square").code);
         assert_ne!(a.identity(), b.identity(), "the words' names differ");
         // `quad` keeps no name of `sq`'s: each is put back from the table.
-        assert_eq!(word(&a, "quad").clauses, word(&b, "quad").clauses);
         assert_eq!(word(&b, "quad").clauses[0].text, ":   ;");
+        assert_eq!(
+            word(&a, "quad").clauses[0].text,
+            word(&b, "quad").clauses[0].text
+        );
         assert!(b.export(true).contains("quad: square square ;"));
+        // Renamed in the text or in the store, `square` is the word `sq`
+        // was, and `quad` is as it was.
+        assert_eq!(word(&a, "sq").id, word(&b, "square").id);
+        assert_eq!(word(&a, "quad").clauses, word(&b, "quad").clauses);
+        let c = renamed(a.clone(), "sq", "square").unwrap();
+        assert_eq!(word(&a, "sq").id, word(&c, "square").id);
+        assert_eq!(word(&a, "quad").clauses, word(&c, "quad").clauses);
+        // Renamed and changed in one, it is a new word.
+        let d = build_on("square: dup dup * * ;\nquad: square square ;\n", &a).unwrap();
+        assert_ne!(word(&a, "sq").id, word(&d, "square").id);
+        // Two words of the same code renamed at once: each by its place.
+        let a = build("sq: dup * ;\ntri: dup * ;\ncube: dup sq * ;\n").unwrap();
+        let b = build_on("square: dup * ;\nt3: dup * ;\ncube: dup square * ;\n", &a).unwrap();
+        assert_eq!(word(&a, "sq").id, word(&b, "square").id);
+        assert_eq!(word(&a, "tri").id, word(&b, "t3").id);
+        // A word added with the code of one still there is a word of its
+        // own; with the code of one gone, it takes that one's id.
+        let f = build("sq: dup * ;\nquad: sq sq ;\n").unwrap();
+        let e = build_on("sq: dup * ;\nquad: sq sq ;\nsq2: dup * ;\n", &f).unwrap();
+        let ids: Vec<_> = f.words().into_iter().map(|(_, w)| w.id).collect();
+        assert!(!ids.contains(&word(&e, "sq2").id));
+        let e = build_on("sq: dup * ;\nquad: sq sq ;\nsq2: dup * ;\n", &a).unwrap();
+        assert_eq!(word(&e, "sq2").id, word(&a, "tri").id);
     }
 
     #[test]
@@ -2164,7 +2398,11 @@ mod tests {
         let mut st = build(src).unwrap();
         assert_eq!(
             word(&st, "app.f").clauses[0].refs,
-            [Applied::Word { at: 2, less: None }]
+            [Applied::Word {
+                at: 2,
+                less: None,
+                word: word(&st, "app.go").id
+            }]
         );
         assert!(run(&mut Session::new(), &st).is_ok());
         let Some(Entry::Space(mut app)) = st.root.get(&"app".to_string()).cloned() else {
@@ -2219,7 +2457,8 @@ mod tests {
         let core = core_names().unwrap();
         let a = "sq: dup * ;\nquad: sq sq ;\n-- One.\none: 1 ;\ngone: 2 ;\n";
         let between = |x: &str, y: &str| {
-            let (x, y) = (build(x).unwrap(), build(y).unwrap());
+            let x = build(x).unwrap();
+            let y = build_on(y, &x).unwrap();
             let mut objects = x.objects.clone();
             objects.extend(y.objects.clone());
             changes(&x.root, &y.root, &objects, &core).unwrap()
@@ -2268,7 +2507,10 @@ mod tests {
         assert_eq!(new.export(true), src.replace("sq", "square"));
         assert!(run(&mut Session::new(), &new).is_ok());
         // Read back from its text, it is the same store.
-        assert_eq!(build(&new.export(true)).unwrap().identity(), new.identity());
+        assert_eq!(
+            build_on(&new.export(true), &new).unwrap().identity(),
+            new.identity()
+        );
     }
 
     #[test]
@@ -2333,6 +2575,76 @@ mod tests {
     }
 
     #[test]
+    fn words_with_the_same_code_keep_their_own_names() {
+        // STORE.md 15: `sq` and `tri` have the same code, so the same hash;
+        // `cube` applies `sq` by its id, whatever either is called.
+        let src = "import#: [| math.* |] ;\nmath.sq: < i64 >. dup * ;\n\
+                   math.tri: < i64 >. dup * ;\nmath.cube: < i64 >. dup sq * ;\n\n3 cube\n";
+        let st = build(src).unwrap();
+        assert_eq!(word(&st, "math.sq").code, word(&st, "math.tri").code);
+        assert_ne!(word(&st, "math.sq").id, word(&st, "math.tri").id);
+        assert_eq!(st.export(true), src);
+        for (to, last) in [
+            ("math.square", "square"),
+            ("math.sqr", "sqr"),
+            ("math.zz", "zz"),
+        ] {
+            let new = renamed(st.clone(), "math.sq", to).unwrap();
+            let text = new.export(true);
+            assert!(
+                text.contains(&format!("math.cube: < i64 >. dup {last} * ;")),
+                "{text}"
+            );
+            assert!(run(&mut Session::new(), &new).is_ok());
+        }
+        let t = renamed(st.clone(), "math.tri", "math.t3").unwrap();
+        assert_eq!(t.export(true), src.replace("math.tri:", "math.t3:"));
+        // Read back onto itself, every word keeps its id.
+        assert_eq!(
+            build_on(&st.export(true), &st).unwrap().identity(),
+            st.identity()
+        );
+    }
+
+    #[test]
+    fn a_store_from_before_ids_still_reads() {
+        // Its words and their references without ids, kept as `V` was:
+        // names put back by the hash, and ids given when it is next saved.
+        let src = "sq: dup * ;\nquad: sq sq ;\n\n3 quad\n";
+        let st = build(src).unwrap();
+        let mut old = st.clone();
+        for (p, w) in st.words() {
+            let mut w = w.clone();
+            w.id = None;
+            for c in &mut w.clauses {
+                for r in &mut c.refs {
+                    if let Applied::Word { word, .. } = r {
+                        *word = None;
+                    }
+                }
+            }
+            old.root.insert(p, Entry::Word(w));
+        }
+        let mut v = Vec::new();
+        Entry::Word(word(&old, "sq").clone()).identify(&mut v);
+        assert_eq!(v[0], b'V');
+        let old = Store::from_bytes(&old.to_bytes().unwrap()).unwrap();
+        assert_eq!(word(&old, "quad").id, None);
+        assert_eq!(old.export(true), src);
+        assert!(run(&mut Session::new(), &old).is_ok());
+        let new = build_on(&old.export(true), &old).unwrap();
+        assert!(word(&new, "sq").id.is_some());
+        assert_eq!(
+            word(&new, "quad").clauses[0].refs[0],
+            Applied::Word {
+                at: 2,
+                less: None,
+                word: word(&new, "sq").id
+            }
+        );
+    }
+
+    #[test]
     fn a_store_made_with_another_core_is_refused() {
         let mut st = build("3 4 +\n").unwrap();
         st.root.insert(CORE_ID.into(), Entry::Id([0; 32]));
@@ -2351,13 +2663,20 @@ mod tests {
         assert_eq!(
             word(&st, MAIN).clauses[0].refs,
             [
-                Applied::Word { at: 2, less: None },
+                Applied::Word {
+                    at: 2,
+                    less: None,
+                    word: sq.id
+                },
                 Applied::Written("drop".into())
             ]
         );
         assert_eq!(st.export(true), src);
         assert!(!st.export(false).contains("drop"));
-        assert_eq!(build(&st.export(true)).unwrap().identity(), st.identity());
+        assert_eq!(
+            build_on(&st.export(true), &st).unwrap().identity(),
+            st.identity()
+        );
         assert_eq!(verify(src).unwrap(), 1);
     }
 }

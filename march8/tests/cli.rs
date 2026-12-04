@@ -394,7 +394,10 @@ fn a_store_keeps_its_saves() {
     assert_eq!(
         march8(&["store", "export", s, "2"], ""),
         std::fs::read_to_string(&b).unwrap()
-    );
+    ); // Read in again, each word keeps its id by its path: the same root, so
+    // no save is added (doc/design/STORE.md 15).
+    let again = march8(&["store", "add", a.to_str().unwrap(), s], "");
+    assert!(again.trim_end().ends_with("save 3"), "{again}");
 }
 
 #[test]

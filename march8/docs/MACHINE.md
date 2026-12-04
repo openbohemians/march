@@ -1429,7 +1429,11 @@ STORE N` saves an old one again, and `store export STORE N` writes one
 out. A clause keeps no name of a word of the store's: each is put back
 from where the word is now (STORE.md 14), so `store rename STORE OLD NEW`,
 or the word's cell in the page, renames or moves a word without changing
-any clause, refused if the text would read back as other code.
+any clause, refused if the text would read back as other code. Each word
+has an id of its own, random, kept while it is renamed or changed, and a
+clause keeps the id of each word it applies beside its hash, so two words
+with the same code are told apart (STORE.md 15); text read into a store
+keeps the id of the word at each path.
 
 ## Errors
 

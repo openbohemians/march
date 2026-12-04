@@ -3,7 +3,8 @@
 *Drafted 2026-12-02; its questions decided 2026-12-03 (section 8); the
 first step built 2026-12-03 (section 10), the second but for compiling
 only what changed (section 11), the third with the whole store as one
-text (section 12), the fourth (section 13), and the fifth (section 14).*
+text (section 12), the fourth (section 13), and the fifth (section 14);
+each word its own id (section 15).*
 
 Thomas, 2026-12-02: "One thing we have to do is move away from just seeing
 one file -- unless our programs are going to be all one file? Was that the
@@ -467,7 +468,8 @@ march8 store rename STORE OLD NEW     renames OLD, or moves it, NEW a path
 - **No clause keeps the name of a word of the store's.** A clause's text
   is kept from after its word's name, each name of a word of the store's
   taken out, and where it was. The store's namespaces are the table of
-  names: a path finds a word's hash, and a hash its path. A view, and
+  names: a path finds a word's hash, and a hash its path (and, since
+  section 15, a word's id its path). A view, and
   the text written out, puts each name back as the path the table has
   for the word now. So a rename changes the word's entry and the order,
   and no clause, and `store changes` says `1 renamed`.
@@ -503,3 +505,67 @@ Not yet:
 
 The five first steps are built. Left from them: compiling only what
 changed, and errors pointing into the text (section 11).
+
+## 15. Each word its own id
+
+Found 2026-12-03 while trying the page on namespaces: two words written
+alike have the same code, and so the same hash:
+
+```
+math.sq:   < i64 >. dup * ;
+math.tri:  < i64 >. dup * ;
+math.cube: < i64 >. dup sq * ;
+```
+
+`cube`'s code holds that hash, and the text was shown by asking which
+word has it: two did, and the one found last was shown. `store rename
+STORE math.sq math.square` showed `cube` as `dup tri *`. It compiled to
+the same code, but the text shown is what is saved, and once saved,
+`cube` would apply `tri`, and change with it.
+
+Thomas: "I do not see another way, so yes", to a word having an id of
+its own. Built 2026-12-03:
+
+- **Each word has an id,** random, 128 bits, as a uuid is: given when
+  the word is first added, and kept while it is renamed, moved or
+  changed. Not a count, which two stores would both have; not made from
+  its name or its code, which is what failed.
+- **Each reference keeps the id of the word it was written as,** beside
+  the hash, as a label: the code and its hashes are as they were. A
+  view puts back the path of the word with that id, while its code is
+  the hash; else, as before, a word whose code it is.
+- **Read from text, a word keeps the id of the word at its path** in the
+  store it is read into, `store add` and the page's saving; so reading
+  the same text again changes nothing, and adds no save.
+- **A name changed in the text keeps the id too,** when the code is the
+  same: a word at a path new to the store takes the id of a word gone
+  from it with the same code, the nearest in the order if several are
+  (Thomas, asked whether a changed name should be a new word or a
+  rename: "I lean 2 as well", the rename). A wrong match changes nothing
+  that runs, as the code is the same. A name and its code changed in one
+  save is a new word, and `store changes` says one was removed and one
+  added: rename first, then change it. Renaming in the store keeps the
+  id whatever.
+- **The same code still shares its hash** and its objects: the ids tell
+  the words apart, not their code.
+- **A store from before** has no ids; it shows its text as before, by
+  the hash, and its words are given ids when it is next saved from
+  text. A word without ids is kept as it was, so its identity is the
+  same.
+
+**What runs is the hash; the id only says which word it is a version
+of.** Thomas: "how is an import reference tied to import code? If by id
+then we are back in our old boat. We need it by CAS?" By CAS: `cube`'s
+code holds `sq`'s hash, and runs that code, an old version once `sq`
+changes, until the change is carried. The id is a label beside the
+hash: it finds the name that word has now, while its code is still the
+hash, and it says where the new version of the same word is when the
+code is updated. Thomas: "there seems to be a toggle -- use these just
+as they are pinned to a CAS and then a time when you want to say,
+update all the named things to there most recent hash." So it is:
+within a store, each save from text is that update, every change
+carried (section 4); an import from another store stays as pinned until
+it is updated, asked for.
+
+Not yet: names in imports and exports kept by id, so a rename follows
+them (section 14).

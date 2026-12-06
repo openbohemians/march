@@ -647,3 +647,97 @@ Built 2026-12-03, in the words table:
 
 Next: an editor component for the code pane, CodeMirror, embedded in
 march8 as the fonts are, with a mode for March from the same pieces.
+
+## 14. Styles
+
+Thomas, 2026-12-06, of the text as presentation: "syntax is becoming
+less important. Our editable table already is evidence of that -- the
+text form becomes *presentation*", and "we are also moving away from
+human coding. So I would say the best judge for that *presentation*
+format is really you." I asked for a word given as a record, a field
+for each column, and taken back the same way. Thomas: "I think you
+should, and I think the overall trick to this is via `fmt`. We can have
+it support a few output styles. All equivalent, just organized
+differetly (and our syntax rules for the origial form)." For the record
+he pointed to his YAML 2.0 proposal (trans/yaml2), and to C0DATA: "we are
+not limited to one b/c the syntax is becoming independent of the
+underlying storage of it."
+
+Built 2026-12-06, `march8 fmt --style code` and `--style record`, each
+reading either:
+
+- **`code` is March as the store writes it** (STORE.md), each word where
+  its first clause is with all its clauses, a comment above a clause
+  kept with it, and the code outside the clauses, `main`, where it
+  first is. It is read, not compiled, so a source that does not compile
+  yet is written too, and so is the core, which a store refuses for
+  defining the core's own words; a clause defined again for the same
+  context is kept, where the store keeps the last. Of the four examples
+  and `compiler/lower.march`, it is `store export`'s text, byte for
+  byte.
+- **`record` is a YAML 2.0 stream:** `%YAML 2.0`, `---`, then one
+  mapping, its words in order, each a mapping of the table's columns,
+  `names`, `takes`, `context`, `leaves`, `body` and `comment`, those a
+  clause has. What all a word's clauses say alike is said once, and
+  each clause's own under `clauses:`:
+
+  ```
+  split-at:
+    names: text idx
+    takes: string i64
+    body: |-
+
+      over over < text idx text idx >.
+      upto      < text idx string >.
+      rot rot   < string text idx >.
+      1 + from
+    comment: A string's first k characters and the rest.
+
+  starts:
+    names: text pre
+    takes: string string
+    clauses:
+      - context: text length pre length ge
+        body: swap over length upto eq
+        comment: Whether a string begins with another.
+      - leaves: bool
+        body: drop drop false
+  ```
+
+  `names` are the labels (SYMBOLIC-FORTH.md 33); `takes` the rest of
+  the signature; `context` a guard at its end, `[ … ] ?`, inside its
+  brackets; `leaves` a last check on the body's last line. A body's
+  first line is what follows the signature on its line, so a body
+  written on the lines below starts with an empty one; the lines after
+  are less the two spaces March indents them by. A value is plain where
+  YAML 2.0 lets it be (6.1), a literal block, `|-`, where not, and in
+  double quotes where a block cannot hold it, starting with a space.
+- **The rest of a source:** a comment on its own is a YAML comment, and
+  a blank line a blank line, which march8's reader keeps, as YAML 2.0
+  lets a tool (11). `main` is the word `main`. A namespace's words are a
+  mapping under its name, a namespace being a mapping with no `body`,
+  `clauses` or `text` in it, and one coming back after others' words
+  is written by paths, `a.h:`, a key being written once. An import or
+  export list alone is the list, `import#: math.*`, for `import#: [|
+  math.* |] ;`.
+- **Nothing is lost:** a clause the fields cannot give back exactly as
+  written, a comment after its `;` say, keeps its text whole, `text: |-`,
+  from its `:`. Every clause of the core, the examples and
+  `compiler/lower.march` is held by fields. Each reads back from its
+  record as its `code`, and a record file runs as its source does,
+  `march8 door.yaml`, a record known by its first line.
+- **The record is a subset of YAML 2.0,** and march8 reads that subset
+  alone: block mappings and sequences, plain, double-quoted and literal
+  block scalars (`|`, `|-`), comments and blank lines. Flow
+  collections, single quotes, folded scalars, anchors, references,
+  tags, tables, a second document and a comment inside a word are
+  refused, saying so. Oyl NG reads every record of the sources, and its
+  data, assembled as above, is march8's code, comments aside.
+
+Writing it, `store export` turned out to write a `main` spanning a
+string of two lines twice, its lines not sorted before repeats were
+taken out; fixed for the store and the styles alike.
+
+Not built: a table style, the page's table as text; C0DATA (Thomas's
+co/c0-spec), as a style or as the store's own file; the page reading or
+writing a record; and a word given alone, by its id, and taken back.

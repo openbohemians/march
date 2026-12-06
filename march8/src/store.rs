@@ -535,6 +535,138 @@ fn commented(text: &str, out: &mut String) {
     }
 }
 
+// ---------------------------------------------------------------- outline
+
+/// What a source holds as the store orders it, read and not compiled, so
+/// that it can be written in another style (doc/design/VIEWS.md 14): a
+/// word, by its path, with its clauses; a comment on its own; a blank line.
+/// The code outside the clauses is the word `main`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Written {
+    Word { path: String, clauses: Vec<Text> },
+    Note(String),
+    Break,
+}
+
+/// A clause as written: the `--` lines just above it, without their dashes,
+/// and its text from after its word's name, `: … ;`, or `main`'s whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Text {
+    pub comment: String,
+    pub text: String,
+}
+
+/// A source's words, comments and blank lines in the order the store keeps
+/// them (`build`), each word where its first clause is, with all its
+/// clauses, and the code outside the clauses as `main` where it first is.
+/// Read, not compiled, so a source that does not compile yet, or defines
+/// the core's own words, is outlined too; and a clause defined again for
+/// the same context is kept, where the store keeps the last.
+pub fn outline(src: &str) -> Result<Vec<Written>> {
+    let raw = read::read(src, &Symbols::standard())?;
+    let lines: Vec<&str> = src.split('\n').collect();
+    let mut taken = vec![false; lines.len() + 2];
+    let mut covered = vec![false; lines.len() + 2];
+    let mut starts: Vec<(Pos, usize)> = Vec::new();
+    let mut words: Vec<(String, Vec<Text>)> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let spans = stage::definition_spans(&raw);
+    for (name, a, b) in &spans {
+        let (from, to) = (raw[*a].pos, raw[*b].pos);
+        let i = *at.entry(name.to_string()).or_insert_with(|| {
+            words.push((name.to_string(), Vec::new()));
+            words.len() - 1
+        });
+        for l in from.line..=to.line {
+            covered[l as usize] = true;
+        }
+        starts.push((from, i));
+        let text = slice(&lines, from, to);
+        let Some(text) = text.strip_prefix(&**name).filter(|t| t.starts_with(':')) else {
+            return Err(format!("a clause of `{name}` is not written after `{name}:`").into());
+        };
+        let comment = comment_above(&lines, from, &mut taken);
+        words[i].1.push(Text {
+            comment,
+            text: text.to_string(),
+        });
+    }
+    if at.contains_key(MAIN) {
+        return Err("a word `main` is defined, and the code outside the clauses is `main`".into());
+    }
+    // The code outside the clauses, as one clause of `main`.
+    let mut outside = Vec::new();
+    let mut k = 0;
+    for (_, start, end) in &spans {
+        outside.extend(k..*start);
+        k = end + 2;
+    }
+    outside.extend(k..raw.len());
+    let mut ls: Vec<u32> = outside.iter().map(|&i| raw[i].pos.line).collect();
+    ls.sort_unstable();
+    ls.dedup();
+    let main_at = ls.first().copied();
+    if let Some(&first) = ls.first() {
+        let comment = comment_above(
+            &lines,
+            Pos {
+                line: first,
+                col: 1,
+            },
+            &mut taken,
+        );
+        for &l in &ls {
+            covered[l as usize] = true;
+        }
+        let text = ls
+            .iter()
+            .map(|&l| lines[l as usize - 1])
+            .collect::<Vec<_>>()
+            .join("\n");
+        words.push((MAIN.to_string(), vec![Text { comment, text }]));
+    }
+    starts.sort_by_key(|&(p, _)| (p.line, p.col));
+    let paths: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
+    let order = order(&lines, &starts, main_at, &covered, &taken, &paths);
+    let mut by_path: HashMap<String, Vec<Text>> = words.into_iter().collect();
+    Ok(order
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Word(p) => by_path
+                .remove(&p)
+                .map(|clauses| Written::Word { path: p, clauses }),
+            Item::Main => by_path.remove(MAIN).map(|clauses| Written::Word {
+                path: MAIN.to_string(),
+                clauses,
+            }),
+            Item::Note(n) => Some(Written::Note(n)),
+            Item::Break => Some(Written::Break),
+        })
+        .collect())
+}
+
+/// An outline written as March, as `Store::export` writes a store.
+pub fn outlined(items: &[Written]) -> String {
+    let mut out = String::new();
+    for item in items {
+        match item {
+            Written::Break => out.push('\n'),
+            Written::Note(n) => commented(n, &mut out),
+            Written::Word { path, clauses } => {
+                for c in clauses {
+                    commented(&c.comment, &mut out);
+                    if path != MAIN {
+                        out.push_str(path);
+                    }
+                    out.push_str(&c.text);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- building
 
 /// A word as it is built: its path, whether the core defines it, its id,
@@ -715,6 +847,7 @@ fn build_named(src: &str, old: Option<&Store>) -> Result<(Store, HashMap<Identit
     } else {
         let toks: Vec<Token> = outside.iter().map(|&i| user[i].clone()).collect();
         let mut ls: Vec<u32> = toks.iter().map(|t| t.pos.line).collect();
+        ls.sort_unstable();
         ls.dedup();
         let first = Pos {
             line: ls[0],
@@ -964,7 +1097,8 @@ fn build_named(src: &str, old: Option<&Store>) -> Result<(Store, HashMap<Identit
     }
     root.insert(CORE_ID.into(), Entry::Id(core_id.finalize().into()));
     starts.sort_by_key(|&(p, _)| (p.line, p.col));
-    let order = order(&lines, &starts, main_at, &covered, &taken, &words);
+    let paths: Vec<&str> = words.iter().map(|w| &*w.path).collect();
+    let order = order(&lines, &starts, main_at, &covered, &taken, &paths);
     root.insert(ORDER.into(), Entry::Order(order));
     Ok((
         Store {
@@ -1252,7 +1386,7 @@ fn order(
     main_at: Option<u32>,
     covered: &[bool],
     taken: &[bool],
-    words: &[Built],
+    paths: &[&str],
 ) -> Vec<Item> {
     let mut items = Vec::new();
     let mut seen = HashSet::new();
@@ -1267,7 +1401,7 @@ fn order(
         for &(_, i) in starts.iter().filter(|(p, _)| p.line == l) {
             flush(&mut note, &mut items);
             if seen.insert(i) {
-                items.push(Item::Word(words[i].path.to_string()));
+                items.push(Item::Word(paths[i].to_string()));
             }
         }
         if main_at == Some(l) {

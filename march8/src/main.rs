@@ -66,6 +66,10 @@ const USAGE: &str =
        march8                 a REPL, reading lines from the terminal or stdin
        march8 fmt             rewrites `\\name` escapes as symbols, and `dup_2` and `+^4`
                               as `dup₂` and `+⁴`, stdin to stdout
+       march8 fmt --style code | --style record
+                              writes stdin, March or a record, as March the way the store
+                              writes it, or as a record: YAML 2.0, each word a mapping of
+                              its names, takes, context, leaves, body and comment
        march8 lower           writes High Stack, `.march`, as Low Stack, `.s4`, stdin to stdout
        march8 view            shows each clause defined in stdin, with the types on the
                               stack after each step of its body
@@ -100,16 +104,26 @@ const USAGE: &str =
        march8 store check FILE
                               checks that each clause's code in FILE's store, its names put
                               back, is march8's Low Stack for it
-       FILE                   High Stack, Low Stack if it ends in `.s4`, or a store if it
-                              ends in `.store`, its words defined and its `main` run
+       FILE                   High Stack, Low Stack if it ends in `.s4`, a store if it
+                              ends in `.store`, or a record if its first line is
+                              `%YAML 2.0`, its words defined and its `main` run
        --symbolic             reads the sources after it as Low Stack";
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().map(String::as_str) == Some("fmt") {
+        args.next();
+        let style = match (args.next().as_deref(), args.next().as_deref()) {
+            (None, _) => None,
+            (Some("--style"), Some(s @ ("code" | "record"))) => Some(s.to_string()),
+            _ => return Err("usage: march8 fmt [--style code | --style record]".into()),
+        };
         let mut source = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)?;
-        print!("{}", march8::symbols::Symbols::standard().format(&source));
+        match style.as_deref() {
+            None => print!("{}", march8::symbols::Symbols::standard().format(&source)),
+            Some(style) => print!("{}", march8::record::styled(&source, style)?),
+        }
         return Ok(());
     }
     if args.peek().map(String::as_str) == Some("lower") {
@@ -297,8 +311,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
             // A `.s4` file is Low Stack, Symbolic Forth (Thomas, 2026-10-21).
+            // A record, `%YAML 2.0`, runs as the March it is
+            // (doc/design/VIEWS.md 14).
             path => {
-                let source = std::fs::read_to_string(path)?;
+                let mut source = std::fs::read_to_string(path)?;
+                if march8::record::is_record(&source) {
+                    source = march8::record::to_code(&source)?;
+                }
                 let given = s.symbolic;
                 s.symbolic = given || path.ends_with(".s4");
                 let r = s.eval(&source);

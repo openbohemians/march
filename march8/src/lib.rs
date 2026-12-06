@@ -8,6 +8,7 @@ pub mod image;
 pub mod machine;
 pub mod prims;
 pub mod read;
+pub mod record;
 pub mod serve;
 pub mod show;
 pub mod stage;

@@ -322,6 +322,29 @@ fn a_s4_file_is_low_stack() {
 }
 
 #[test]
+fn fmt_writes_a_style_and_a_record_runs() {
+    // `fmt --style record` writes a record, `--style code` March as the
+    // store writes it, each from either; a record file runs as its source
+    // (doc/design/VIEWS.md 14).
+    let src = include_str!("../examples/door.march");
+    let rec = march8(&["fmt", "--style", "record"], src);
+    assert!(rec.starts_with("%YAML 2.0\n---\n"));
+    assert!(
+        rec.contains("door:\n  clauses:\n    - takes: Closed Open\n      body: drop drop Opened\n")
+    );
+    let code = march8(&["fmt", "--style", "code"], src);
+    assert_eq!(march8(&["fmt", "--style", "code"], &rec), code);
+    assert_eq!(march8(&["fmt", "--style", "record"], &code), rec);
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("door.yaml");
+    std::fs::write(&path, &rec).unwrap();
+    assert_eq!(
+        march8(&[path.to_str().unwrap()], ""),
+        "<2> Locked' Closed'\n"
+    );
+    assert_eq!(march8(&["fmt", "--style", "table"], src), "");
+}
+
+#[test]
 fn serve_saves_a_file_and_a_store() {
     // Ctrl-S on the page: a file written as typed; a store made from the
     // text, only if it compiles, and given back written out

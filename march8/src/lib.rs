@@ -103,7 +103,9 @@ impl Session {
         let toks = if self.symbolic {
             read::read_symbolic(src, &self.symbols)?
         } else {
-            read::read(src, &self.symbols)?
+            let (toks, labels) = read::read_labeled(src, &self.symbols)?;
+            self.stage.labeled = labels;
+            toks
         };
         self.stage.begin(&self.types);
         self.stage.run_source(&toks)?;

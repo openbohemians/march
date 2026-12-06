@@ -190,6 +190,9 @@ pub struct Steps {
 pub struct Sig {
     pub inputs: String,
     pub guards: Vec<String>,
+    /// The labels it gives its inputs before a `|`, if it gives them
+    /// (doc/design/SYMBOLIC-FORTH.md 33).
+    pub labels: Vec<String>,
 }
 
 /// A step of a body as written, and the types on the stack after it.
@@ -305,6 +308,7 @@ fn signature(ws: &[String]) -> Option<Sig> {
     Some(Sig {
         inputs: p.kinds.join(" "),
         guards: p.guards,
+        labels: p.labels,
     })
 }
 
@@ -314,10 +318,14 @@ struct Parts {
     kinds: Vec<String>,
     /// Each guard as written, `[ text lo hi | lo hi gt ] ?` or `negative?`.
     guards: Vec<String>,
-    /// The names a guard gives the inputs, if one does.
+    /// The names a guard gives the inputs, if one does, or the labels the
+    /// signature gives them before its `|` (doc/design/SYMBOLIC-FORTH.md
+    /// 33), which its guards and its body see.
     named: Option<Vec<String>>,
     /// Each guard's test, without the names, `lo hi gt`.
     tests: Vec<String>,
+    /// The labels before its `|`, if it gives them.
+    labels: Vec<String>,
 }
 
 fn parts(sig: &[String]) -> Parts {
@@ -326,6 +334,25 @@ fn parts(sig: &[String]) -> Parts {
         guards: Vec::new(),
         named: None,
         tests: Vec::new(),
+        labels: Vec::new(),
+    };
+    // Labels, before a `|` outside any bracket of it.
+    let mut depth = 0;
+    let bar = sig.iter().position(|w| {
+        if opens(w) {
+            depth += 1;
+        } else if closes(w) {
+            depth -= 1;
+        }
+        depth == 0 && w == "|"
+    });
+    let sig = match bar {
+        Some(b) => {
+            p.labels = sig[..b].to_vec();
+            p.named = Some(p.labels.clone());
+            &sig[b + 1..]
+        }
+        None => sig,
     };
     let mut k = 0;
     while k < sig.len() {
@@ -702,7 +729,9 @@ fn table_text(t: &Table) -> String {
 /// A row's guards, without the names its family's inputs are given above.
 fn when(r: &Row, names: &Option<Vec<String>>) -> String {
     match &r.named {
-        Some(ns) if Some(ns) != names.as_ref() => format!("[ {} | {} ] ?", ns.join(" "), r.when),
+        Some(ns) if Some(ns) != names.as_ref() && !r.when.is_empty() => {
+            format!("[ {} | {} ] ?", ns.join(" "), r.when)
+        }
         _ => r.when.clone(),
     }
 }

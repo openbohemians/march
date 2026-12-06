@@ -99,10 +99,28 @@ pub struct Context {
     pub conditions: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Jdg {
     pub ty: Type,
     pub val: Val,
+    /// Which value it is, inside a clause, or 0: each of a clause's inputs
+    /// is given one, kept as the value is moved or copied, so a check can
+    /// tell an input from another of its type (doc/design/SYMBOLIC-FORTH.md
+    /// 33). A value a word makes has none.
+    pub id: u32,
+}
+
+/// Marks the id of a type `input#` gave, `b input# .`, so a check knows the
+/// place holds that input, where a type that is itself an input of a clause
+/// has an id too (doc/design/SYMBOLIC-FORTH.md 33). Ids are counted below
+/// it.
+const NAMED: u32 = 1 << 31;
+
+/// Judgments are equal by what they say, not which value they are.
+impl PartialEq for Jdg {
+    fn eq(&self, o: &Self) -> bool {
+        self.ty == o.ty && self.val == o.val
+    }
 }
 
 impl Jdg {
@@ -117,6 +135,7 @@ impl Jdg {
     fn known_copy(&self) -> Option<Jdg> {
         match &self.val {
             Val::Pinned(v) => Some(Jdg {
+                id: self.id,
                 ty: self.ty,
                 val: (**v).clone(),
             }),
@@ -859,6 +878,9 @@ pub struct Clause {
     /// Its signature as written, each value a type or a bracket: none, one,
     /// or two, the inputs then the outputs.
     pub written: Rc<[Jdg]>,
+    /// The labels its first check gives its inputs, the deepest first, if
+    /// it gives them (doc/design/SYMBOLIC-FORTH.md 33): none is in its code.
+    pub labels: Rc<[Rc<str>]>,
     pub body: Rc<[Token]>,
     pub at: Pos,
     /// Defined by the core vocabulary: its errors are reported where it is
@@ -982,7 +1004,21 @@ pub struct Stage {
     /// Each property's test, by the type `prop` made for it; one with none
     /// is a fact `!` trusts (doc/design/TYPES.md 3.17).
     prop_tests: HashMap<Type, Rc<[Token]>>,
+    /// The inputs of each clause being applied, the innermost last: each by
+    /// which value it is and its type, the deepest first, and the labels
+    /// its first check gives them. A check in its body names one by its
+    /// place, `b input# .` (doc/design/SYMBOLIC-FORTH.md 33).
+    clause_ins: Vec<ClauseIns>,
+    /// The last id a value was given.
+    last_id: u32,
+    /// The labels the source being compiled gives, which Low Stack does
+    /// not keep, from the reader.
+    pub labeled: read::Labels,
 }
+
+/// The inputs of a clause being applied: each by which value it is and its
+/// type, the deepest first, and the labels its first check gives them.
+type ClauseIns = (Vec<(u32, Type)>, Rc<[Rc<str>]>);
 
 /// Where the core's rules are kept among the namespaces' (doc/design/
 /// SYMBOLIC-FORTH.md 25): a key no namespace has, since a namespace's
@@ -1230,6 +1266,13 @@ fn closer(o: u8) -> u8 {
     }
 }
 
+fn counted(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    }
+}
+
 fn values(n: usize) -> String {
     match n {
         1 => "1 value".into(),
@@ -1268,6 +1311,7 @@ fn known_of(m: &Machine, types: &Types, c: u64, t: Type) -> Option<Val> {
             .zip(es)
             .map(|(&x, ty)| {
                 Some(Jdg {
+                    id: 0,
                     ty,
                     val: known_of(m, types, x, ty)?,
                 })
@@ -1340,6 +1384,9 @@ impl Stage {
             checks: HashMap::new(),
             check_text: HashMap::new(),
             prop_tests: HashMap::new(),
+            clause_ins: Vec::new(),
+            last_id: 0,
+            labeled: read::Labels::default(),
         };
         // The core is the namespace `core`, which every namespace finds
         // last, as though imported (doc/design/SYMBOLIC-FORTH.md 16).
@@ -1409,7 +1456,14 @@ impl Stage {
 
     /// Starts a compilation whose inputs are values on the machine's stack.
     pub fn begin(&mut self, inputs: &[Type]) {
-        self.stack = inputs.iter().map(|&ty| Jdg { ty, val: Val::Run }).collect();
+        self.stack = inputs
+            .iter()
+            .map(|&ty| Jdg {
+                id: 0,
+                ty,
+                val: Val::Run,
+            })
+            .collect();
         self.code.clear();
         self.floor = 0;
         self.literals.clear();
@@ -1474,7 +1528,7 @@ impl Stage {
     }
 
     fn push(&mut self, ty: Type, val: Val) {
-        self.stack.push(Jdg { ty, val });
+        self.stack.push(Jdg { id: 0, ty, val });
     }
 
     /// Checks that `n` values are within reach, and notes that the code
@@ -1616,8 +1670,9 @@ impl Stage {
                 )
             }
             Val::Quote(q) if signature(&q) => {
-                let sig = self.bracket(&q[1..q.len() - 1])?;
-                self.typed_top(&sig, false)
+                let (sig, places) = self.bracket_places(&q[1..q.len() - 1])?;
+                self.typed_top(&sig, false)?;
+                self.same_inputs(&sig, &places)
             }
             Val::Quote(q) => self.run_code(&q),
             // Which word a name applies is chosen while compiling.
@@ -2964,11 +3019,14 @@ impl Stage {
         // 6.32), each made here; a body that is one type is that type, which
         // `;` names, `num: < i64 f64 or … > ;`.
         let mut sigs = Vec::new();
+        // Where its first check opens, which its labels are known by.
+        let mut first = None;
         if let Val::Quote(q) = &value.val
             && !signature(q)
         {
             let q = q.clone();
             let (ins, outs, body) = checks(&q);
+            first = ins.as_ref().map(|r| q[r.start].pos);
             for r in [ins, outs].into_iter().flatten() {
                 self.run(&q[r])?;
                 sigs.push(self.pop()?);
@@ -3102,6 +3160,7 @@ impl Stage {
             }
             _ => unreachable!("a body's first check and its last"),
         };
+        let labels = self.labels_of(first, sig.as_ref())?;
         let sig = sig.map(|s| {
             let s = among_tested(s, &self.types, at);
             self.reaching(s, &q)
@@ -3114,11 +3173,50 @@ impl Stage {
             Clause {
                 sig,
                 written: sigs.into(),
+                labels,
                 body: q,
                 at,
                 core,
             },
         )
+    }
+
+    /// The labels a clause's first check, opening at `first`, gives its
+    /// inputs (doc/design/SYMBOLIC-FORTH.md 33): one for each, and none a
+    /// type's name, since a check reads a word as one or the other.
+    fn labels_of(&mut self, first: Option<Pos>, sig: Option<&Sig>) -> Result<Rc<[Rc<str>]>> {
+        let (Some(at), Some(sig)) = (first, sig) else {
+            return Ok(Rc::from([]));
+        };
+        let Some(given) = self.labeled.at(at).map(<[_]>::to_vec) else {
+            return Ok(Rc::from([]));
+        };
+        for (l, pos) in &given {
+            let found = self.resolve_quiet("", l);
+            if self.words.get(&found).is_some_and(|w| w.ty.is_some()) {
+                self.pos = *pos;
+                return Err(self.err(
+                    Kind::Syntax,
+                    format!(
+                        "`{l}` is a type's name, and a label is not one, since a check reads \
+                         a word as one or the other"
+                    ),
+                ));
+            }
+        }
+        if given.len() != sig.ins.len() {
+            self.pos = at;
+            return Err(self.err(
+                Kind::Syntax,
+                format!(
+                    "this check gives {} and takes {}: a label for each input, the deepest \
+                     first",
+                    counted(given.len(), "label"),
+                    counted(sig.ins.len(), "input")
+                ),
+            ));
+        }
+        Ok(given.into_iter().map(|g| g.0).collect())
     }
 
     /// A check says only what it says (doc/design/SYMBOLIC-FORTH.md 6.32): a
@@ -3396,6 +3494,7 @@ impl Stage {
             Val::Seq(_) => format!("{} ({})", value_text(j, &self.types), self.types.name(j.ty)),
             Val::Many => format!("a run of {}", self.types.name(j.ty)),
             Val::Pinned(v) => self.describe(&Jdg {
+                id: 0,
                 ty: j.ty,
                 val: (**v).clone(),
             }),
@@ -3477,6 +3576,7 @@ impl Stage {
         let have = self.stack[i].ty;
         if t == TYPE && have == NIL && self.stack[i].known() {
             self.stack[i] = Jdg {
+                id: self.stack[i].id,
                 ty: TYPE,
                 val: Val::Type(NIL),
             };
@@ -3681,6 +3781,7 @@ impl Stage {
                 let clause = Clause {
                     sig: Some(among_tested(sig.clone(), &self.types, self.pos)),
                     written: Rc::from([]),
+                    labels: Rc::from([]),
                     body: Rc::from([]),
                     at: self.pos,
                     core: false,
@@ -5006,7 +5107,14 @@ impl Stage {
         if self.frames.len() >= 16 {
             return Err(self.err(Kind::Limit, "instances nested more than 16 deep"));
         }
-        let run: Vec<Jdg> = ins.iter().map(|&ty| Jdg { ty, val: Val::Run }).collect();
+        let run: Vec<Jdg> = ins
+            .iter()
+            .map(|&ty| Jdg {
+                id: 0,
+                ty,
+                val: Val::Run,
+            })
+            .collect();
         let saved = (
             std::mem::replace(&mut self.stack, run.clone()),
             std::mem::take(&mut self.code),
@@ -5332,7 +5440,9 @@ impl Stage {
         let up: Vec<usize> = (1..n).chain([0]).collect();
         self.permute(i, &up);
         self.code.extend(ins);
-        self.stack.last_mut().expect("brought up").ty = ty;
+        // Changed in place, it is a new value.
+        let j = self.stack.last_mut().expect("brought up");
+        (j.ty, j.id) = (ty, 0);
         let down: Vec<usize> = std::iter::once(n - 1).chain(0..n - 1).collect();
         self.permute(i, &down);
         Ok(())
@@ -5376,6 +5486,7 @@ impl Stage {
             out.push(j);
         }
         self.stack[i] = Jdg {
+            id: self.stack[i].id,
             ty: t,
             val: Val::Seq(out.into()),
         };
@@ -5482,6 +5593,7 @@ impl Stage {
                     out.push(j);
                 }
                 self.stack[i] = Jdg {
+                    id: self.stack[i].id,
                     ty: t,
                     val: Val::Seq(out.into()),
                 };
@@ -5726,6 +5838,7 @@ impl Stage {
                 Test::Equals(v) if v.ty == TRAP => {
                     self.trap_part(1);
                     self.stack.push(Jdg {
+                        id: 0,
                         ty: SYMBOL,
                         val: v.val.clone(),
                     });
@@ -5961,7 +6074,7 @@ impl Stage {
                 Prim::NameOf => (1, 1),
                 Prim::Clauses => (2, 1),
                 Prim::Effect => (1, 2),
-                Prim::Var => (1, 1),
+                Prim::Var | Prim::Input => (1, 1),
                 Prim::VecConcat | Prim::Map | Prim::Compose => (2, 1),
                 Prim::Each | Prim::EachRight => (2, 0),
                 Prim::Within => (2, 1),
@@ -6339,10 +6452,22 @@ impl Stage {
         self.forgot_together(&forgot);
         let base = self.stack.len() - sig.ins.len();
         self.reached(base);
+        // Each input which value it is, so a check can tell it from another
+        // of its type (doc/design/SYMBOLIC-FORTH.md 33).
+        let mut ins = Vec::with_capacity(sig.ins.len());
+        for j in &mut self.stack[base..] {
+            if j.id == 0 {
+                self.last_id = (self.last_id + 1) % NAMED;
+                j.id = self.last_id.max(1);
+            }
+            ins.push((j.id, j.ty));
+        }
+        self.clause_ins.push((ins, c.labels.clone()));
         let floor = self.floor;
         self.floor = base;
         let r = self.run_quote(&c.body);
         self.floor = floor;
+        self.clause_ins.pop();
         r?;
         if let Some(outs) = &sig.outs {
             let left = self.stack.len() - base;
@@ -6537,7 +6662,14 @@ impl Stage {
     /// throws the code away.
     fn check(&mut self, name: &Rc<str>, c: &Clause) -> Result<()> {
         let ins = &c.sig.as_ref().expect("typed").ins;
-        let stack = ins.iter().map(|&ty| Jdg { ty, val: Val::Run }).collect();
+        let stack = ins
+            .iter()
+            .map(|&ty| Jdg {
+                id: 0,
+                ty,
+                val: Val::Run,
+            })
+            .collect();
         let saved = (
             std::mem::replace(&mut self.stack, stack),
             std::mem::take(&mut self.code),
@@ -6596,12 +6728,32 @@ impl Stage {
     /// A clause's outputs are a check last in its body, `< i64 >.` (6.32),
     /// which `outputs` reads.
     pub fn bracket(&mut self, toks: &[Token]) -> Result<Sig> {
+        let (sig, places) = self.bracket_places(toks)?;
+        if !places.is_empty() {
+            return Err(self.err(
+                Kind::Syntax,
+                "`input#` gives a clause's input in a check in its body, applied where it \
+                 stands, `[ b input# . ] sig# ! .`",
+            ));
+        }
+        Ok(sig)
+    }
+
+    /// A bracket's signature, and the places in it that `input#` gave, each
+    /// a clause's input: its slot, and which value it is.
+    fn bracket_places(&mut self, toks: &[Token]) -> Result<(Sig, Vec<(usize, u32)>)> {
         let mut ins = Vec::new();
         let mut equals = Vec::new();
         let mut guards = Vec::new();
+        let mut places = Vec::new();
         for (j, pos) in self.comprehend(toks)? {
             match j.val {
-                Val::Type(t) => ins.push(t),
+                Val::Type(t) => {
+                    if j.id & NAMED != 0 {
+                        places.push((ins.len(), j.id & !NAMED));
+                    }
+                    ins.push(t)
+                }
                 // A trap of one kind, `no-file' trap`, a value to match.
                 Val::Name(..) if j.ty == TRAP => {
                     equals.push(Guard {
@@ -6617,6 +6769,7 @@ impl Stage {
                 Val::Name(n, at) => {
                     equals.push(Guard {
                         test: Test::Equals(Jdg {
+                            id: 0,
                             ty: SYMBOL,
                             val: Val::Name(n, at),
                         }),
@@ -6657,11 +6810,103 @@ impl Stage {
         for &t in &ins {
             self.named(t)?;
         }
-        Ok(Sig {
+        let sig = Sig {
             ins,
             guards: equals,
             outs: None,
+        };
+        Ok((sig, places))
+    }
+
+    /// That each place a check gave by `input#` holds that input of the
+    /// clause, or a copy of it, not only a value of its type
+    /// (doc/design/SYMBOLIC-FORTH.md 33): `< lo hi >.` fails where the two
+    /// were swapped.
+    fn same_inputs(&mut self, sig: &Sig, places: &[(usize, u32)]) -> Result<()> {
+        let base = self.stack.len() - sig.ins.len();
+        for &(k, id) in places {
+            let have = &self.stack[base + k];
+            if have.id == id {
+                continue;
+            }
+            let found = match self.input_name(have.id) {
+                Some(n) => n,
+                None => format!("another {}", self.types.name(have.ty)),
+            };
+            let want = self.input_name(id).unwrap_or_else(|| "its input".into());
+            return Err(self.err(
+                Kind::Mismatch,
+                format!(
+                    "expected {want} as the {} value from the top, found {found}",
+                    ordinal(sig.ins.len() - k)
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// An input of the clause being applied, by which value it is: its
+    /// label, or else its letter.
+    fn input_name(&self, id: u32) -> Option<String> {
+        let (ins, labels) = self.clause_ins.last()?;
+        let i = ins.iter().position(|e| e.0 == id)?;
+        let below = ins.len() - labels.len();
+        Some(match i.checked_sub(below) {
+            Some(l) => format!("`{}`", labels[l]),
+            None => format!("`{}`", (b'a' + (ins.len() - i - 1) as u8) as char),
         })
+    }
+
+    /// `x input# .`: the type of the input of the clause being applied at
+    /// the place the letter x names, in a check in its body, which then
+    /// says that place holds that input (doc/design/SYMBOLIC-FORTH.md 33).
+    fn input(&mut self) -> Result<()> {
+        let j = self.stack.pop().expect("matched");
+        let l = match &j.val {
+            Val::Name(n, _) if read::is_variable(n) => n.as_bytes()[0],
+            _ => {
+                return Err(self.err(
+                    Kind::Mismatch,
+                    format!(
+                        "`input#` takes a letter, `a` to `w`, and {} is not one",
+                        self.describe(&j)
+                    ),
+                ));
+            }
+        };
+        if self.in_bracket == 0 {
+            return Err(self.err(
+                Kind::Syntax,
+                "`input#` gives a clause's input in a check in its body, `[ b input# . ] \
+                 sig# ! .`",
+            ));
+        }
+        let Some((ins, _)) = self.clause_ins.last() else {
+            return Err(self.err(
+                Kind::Syntax,
+                "`input#` gives an input of the clause it is in, and this is in none",
+            ));
+        };
+        let p = place(l);
+        if p > ins.len() {
+            let n = ins.len();
+            return Err(self.err(
+                Kind::Mismatch,
+                format!(
+                    "`{}` is the {} input from the top, and the clause takes {}",
+                    l as char,
+                    ordinal(p),
+                    counted(n, "input")
+                ),
+            ));
+        }
+        let (id, ty) = ins[ins.len() - p];
+        self.stack.push(Jdg {
+            id: id | NAMED,
+            ty: TYPE,
+            val: Val::Type(ty),
+        });
+        Ok(())
     }
 
     /// A clause's outputs, the code of its second bracket: types.
@@ -7180,6 +7425,7 @@ impl Stage {
             Prim::Clauses => self.clauses_of()?,
             Prim::Effect => self.effect_counts()?,
             Prim::Var => self.var()?,
+            Prim::Input => self.input()?,
             Prim::VecLength => {
                 let k = len(self, 13);
                 if !self.stack[base].known() {
@@ -7384,6 +7630,7 @@ impl Stage {
             .iter()
             .map(|j| match &j.val {
                 Val::Pinned(v) => Jdg {
+                    id: 0,
                     ty: j.ty,
                     val: (**v).clone(),
                 },
@@ -7614,7 +7861,11 @@ impl Stage {
                     ),
                 ));
             };
-            vals.push(Jdg { ty: j.ty, val });
+            vals.push(Jdg {
+                id: 0,
+                ty: j.ty,
+                val,
+            });
         }
         Ok(vals)
     }
@@ -8273,6 +8524,7 @@ impl Stage {
         };
         let out = match p {
             Prim::QuoteLength => Jdg {
+                id: 0,
                 ty: I64,
                 val: Val::Int(n),
             },
@@ -8426,6 +8678,7 @@ impl Stage {
     fn element_value(&self, e: &[Token]) -> Jdg {
         let at = e[0].pos;
         let sym = |s: &Rc<str>| Jdg {
+            id: 0,
             ty: SYMBOL,
             val: Val::Name(self.short(s), at),
         };
@@ -8443,6 +8696,7 @@ impl Stage {
                 ..,
             ] => sym(m),
             [_, inner @ .., _] => Jdg {
+                id: 0,
                 ty: QUOTE,
                 val: Val::Quote(inner.into()),
             },
@@ -8490,6 +8744,7 @@ impl Stage {
             read::fold(&mut toks)?;
         }
         Ok(Jdg {
+            id: 0,
             ty: QUOTE,
             val: Val::Quote(toks.into()),
         })
@@ -8555,7 +8810,11 @@ impl Stage {
         let base = self.stack.len();
         let floor = std::mem::replace(&mut self.floor, base);
         for &ty in &types {
-            self.stack.push(Jdg { ty, val: Val::Run });
+            self.stack.push(Jdg {
+                id: 0,
+                ty,
+                val: Val::Run,
+            });
         }
         let cands = self.candidates(&clauses);
         let plain: Vec<Candidate> = cands.iter().filter(|c| !c.1.guarded()).cloned().collect();
@@ -9073,7 +9332,11 @@ impl Stage {
                 Tok::Ratio(r) => (RATIO_LIT, Val::Ratio(r)),
                 _ => unreachable!("a number"),
             };
-            self.stack[i] = Jdg { ty, val };
+            self.stack[i] = Jdg {
+                id: self.stack[i].id,
+                ty,
+                val,
+            };
             return self.convert(i, t);
         }
         let have = self.stack[i].ty;
@@ -9231,6 +9494,7 @@ impl Stage {
             return Ok(());
         }
         self.stack[base + 1] = Jdg {
+            id: 0,
             ty: I64,
             val: Val::Int(i as i128),
         };
@@ -9290,6 +9554,7 @@ impl Stage {
             ));
         }
         self.stack[base + 1] = Jdg {
+            id: 0,
             ty: I64,
             val: Val::Int(i as i128),
         };
@@ -10526,9 +10791,9 @@ impl Stage {
     /// between `<` and `>`.
     fn quote_sig(&mut self, q: &[Token]) -> Result<()> {
         let at = self.pos;
-        let sig = self.bracket(q)?;
+        let (sig, places) = self.bracket_places(q)?;
         self.pos = at;
-        if let ([t], None, []) = (&sig.ins[..], &sig.outs, &sig.guards[..]) {
+        if let ([t], None, [], []) = (&sig.ins[..], &sig.outs, &sig.guards[..], &places[..]) {
             self.push(TYPE, Val::Type(*t));
             return Ok(());
         }
@@ -10624,6 +10889,7 @@ impl Stage {
         for j in &mut self.stack[start..] {
             if let (SYMBOL, Val::Name(s, _)) = (j.ty, &j.val) {
                 *j = Jdg {
+                    id: j.id,
                     ty: STRING,
                     val: Val::Str(s.clone()),
                 };

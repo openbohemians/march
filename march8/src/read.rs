@@ -72,7 +72,36 @@ fn opening(open: u8) -> &'static str {
 /// Reads source into tokens, checking that brackets nest. `--` starts a
 /// comment that runs to the end of the line.
 pub fn read(src: &str, symbols: &Symbols) -> Result<Vec<Token>> {
+    read_form(src, symbols, false).map(|r| r.0)
+}
+
+/// Reads source as `read` does, and gives the labels each body's first
+/// check gives its inputs (doc/design/SYMBOLIC-FORTH.md 33), which Low
+/// Stack does not keep, for the stage to say them in a message and refuse
+/// one that is a type's name.
+pub fn read_labeled(src: &str, symbols: &Symbols) -> Result<(Vec<Token>, Labels)> {
     read_form(src, symbols, false)
+}
+
+/// The labels of each clause whose first check gives them: where that
+/// check opens, and each label, the deepest first, with where it is
+/// written.
+#[derive(Clone, Debug, Default)]
+pub struct Labels {
+    pub given: Vec<(Pos, Vec<Label>)>,
+}
+
+/// A label, and where it is written.
+pub type Label = (Rc<str>, Pos);
+
+impl Labels {
+    /// The labels of the clause whose first check opens at `at`.
+    pub fn at(&self, at: Pos) -> Option<&[Label]> {
+        self.given
+            .iter()
+            .find(|g| g.0 == at)
+            .map(|g| g.1.as_slice())
+    }
 }
 
 /// Reads Symbolic Forth, the lowest form (doc/design/TYPES.md 2.2; Thomas,
@@ -81,10 +110,10 @@ pub fn read(src: &str, symbols: &Symbols) -> Result<Vec<Token>> {
 /// digits nothing either: `10` is a symbol, and `10 int# !` the number
 /// (doc/design/SYMBOLIC-FORTH.md 6.7).
 pub fn read_symbolic(src: &str, symbols: &Symbols) -> Result<Vec<Token>> {
-    read_form(src, symbols, true)
+    read_form(src, symbols, true).map(|r| r.0)
 }
 
-fn read_form(src: &str, symbols: &Symbols, symbolic: bool) -> Result<Vec<Token>> {
+fn read_form(src: &str, symbols: &Symbols, symbolic: bool) -> Result<(Vec<Token>, Labels)> {
     let mut r = Reader {
         src,
         at: 0,
@@ -96,7 +125,416 @@ fn read_form(src: &str, symbols: &Symbols, symbolic: bool) -> Result<Vec<Token>>
         bodies: Vec::new(),
     };
     let toks = tokens(&mut r, symbols, None)?;
-    places(names(toks, &r.bars, &r.args, &r.bodies)?, &r.args)
+    let mut labels = Labels::default();
+    let toks = labeled(toks, &r.bars, &r.bodies, &mut labels)?;
+    let toks = places(names(toks, &r.bars, &r.args, &r.bodies)?, &r.args)?;
+    Ok((toks, labels))
+}
+
+/// Labels (doc/design/SYMBOLIC-FORTH.md 33): a body's first check may
+/// label its inputs before a `|`, one each, the deepest first, `split-at:
+/// < text idx | string i64 >. … ;`. Low Stack has no names, so each is
+/// written as what it stands for. Dropped from that check, the labels are
+/// given to its guards, `[ text length pre length ge ] ?` being `[ text pre
+/// | … ] ?`, and to a body beginning with `|`, wrapped, as `[ text lo hi |
+/// … ] .`. In a check in the body's own code, a label is the clause's
+/// input by its place, `< text idx >.` being `[ b input# . a input# . ]
+/// sig# ! .`, which the stage checks is that input, not only its type.
+fn labeled(
+    toks: Vec<Token>,
+    bars: &[Pos],
+    bodies: &[Pos],
+    given: &mut Labels,
+) -> Result<Vec<Token>> {
+    if bars.is_empty() || bodies.is_empty() {
+        return Ok(toks);
+    }
+    let mut close = vec![0; toks.len()];
+    let mut open = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        match t.tok {
+            Tok::Open(_) => open.push(i),
+            Tok::Close(_) => close[open.pop().expect("brackets nest")] = i,
+            _ => {}
+        }
+    }
+    let l = Labeling {
+        toks: &toks,
+        close,
+        bars,
+        bodies,
+    };
+    let mut out = Vec::with_capacity(toks.len());
+    l.walk(0, toks.len(), None, &mut out, given)?;
+    Ok(out)
+}
+
+struct Labeling<'a> {
+    toks: &'a [Token],
+    close: Vec<usize>,
+    bars: &'a [Pos],
+    bodies: &'a [Pos],
+}
+
+/// The labels code is in: a clause's, where it is defined, and whether the
+/// code is inside a bracket of its body, where a check sees none.
+struct Labeled<'a> {
+    labels: &'a [(Rc<str>, Pos)],
+    at: Pos,
+    inside: bool,
+}
+
+impl Labeling<'_> {
+    fn bar(&self, i: usize) -> bool {
+        self.toks
+            .get(i)
+            .is_some_and(|t| t.tok == Tok::Name("|".into()))
+            && self.bars.contains(&self.toks[i].pos)
+            && self.toks.get(i + 1).is_some_and(|t| t.tok == Tok::Apply)
+    }
+
+    /// Whether a check, a signature applied, `[ … ] sig# ! .`, opens at `i`.
+    fn check(&self, i: usize) -> bool {
+        let toks = self.toks;
+        if !matches!(toks.get(i).map(|t| &t.tok), Some(Tok::Open(_))) {
+            return false;
+        }
+        let c = self.close[i];
+        matches!(
+            toks.get(c + 1..c + 5).map(|t| [&t[0].tok, &t[1].tok, &t[2].tok, &t[3].tok]),
+            Some([Tok::Name(k), Tok::Name(b), Tok::Apply, Tok::Apply])
+                if &**k == "sig#" && &**b == "!"
+        )
+    }
+
+    /// Where the next thing at this level after `i` starts: past a bracket,
+    /// and the kind `!` makes of it.
+    fn next(&self, i: usize) -> usize {
+        match self.toks[i].tok {
+            Tok::Open(_) => self.close[i] + 1,
+            _ => i + 1,
+        }
+    }
+
+    /// Copies the code from `from` to `to`, each body in it labeled, and,
+    /// in a labeled body, each check in it given its labels' places.
+    fn walk(
+        &self,
+        from: usize,
+        to: usize,
+        ctx: Option<&Labeled>,
+        out: &mut Vec<Token>,
+        given: &mut Labels,
+    ) -> Result<()> {
+        let toks = self.toks;
+        let mut i = from;
+        while i < to {
+            let t = &toks[i];
+            if !matches!(t.tok, Tok::Open(_)) {
+                out.push(t.clone());
+                i += 1;
+                continue;
+            }
+            let c = self.close[i];
+            if self.bodies.contains(&t.pos) {
+                self.body(i, out, given)?;
+            } else if let Some(cx) = ctx.filter(|_| self.check(i)) {
+                self.labeled_check(i, cx, out)?;
+                // Its kind and its application follow as they are.
+                out.extend_from_slice(&toks[c..c + 5]);
+                i = c + 5;
+                continue;
+            } else {
+                let inside = ctx.map(|cx| Labeled {
+                    labels: cx.labels,
+                    at: cx.at,
+                    inside: true,
+                });
+                out.push(t.clone());
+                self.walk(i + 1, c, inside.as_ref(), out, given)?;
+                out.push(toks[c].clone());
+            }
+            i = c + 1;
+        }
+        Ok(())
+    }
+
+    /// A check's code, from its `[` to before its `]`, each label in it,
+    /// where the body's own code is, written as its input's place.
+    fn labeled_check(&self, i: usize, cx: &Labeled, out: &mut Vec<Token>) -> Result<()> {
+        let toks = self.toks;
+        let c = self.close[i];
+        out.push(toks[i].clone());
+        let mut k = i + 1;
+        while k < c {
+            let label = match (&toks[k].tok, toks.get(k + 1).map(|t| &t.tok)) {
+                (Tok::Name(n), Some(Tok::Apply)) => cx.labels.iter().position(|l| &l.0 == n),
+                _ => None,
+            };
+            let Some(p) = label else {
+                let e = self.next(k);
+                out.extend_from_slice(&toks[k..e]);
+                k = e;
+                continue;
+            };
+            let pos = toks[k].pos;
+            if cx.inside {
+                return Err(Error::new(
+                    Kind::Syntax,
+                    Some(pos),
+                    format!(
+                        "`{}` is a label of the clause at {}, which a check sees in the \
+                         body's own code, not inside a bracket of it",
+                        cx.labels[p].0, cx.at
+                    ),
+                ));
+            }
+            // Its place from the top, as a letter names one.
+            let letter = (b'a' + (cx.labels.len() - p - 1) as u8) as char;
+            for tok in [
+                Tok::Name(letter.to_string().into()),
+                Tok::Name("input#".into()),
+                Tok::Apply,
+            ] {
+                out.push(Token { tok, pos });
+            }
+            k += 2;
+        }
+        Ok(())
+    }
+
+    /// A definition's body, opening at `o`: its first check's labels, if it
+    /// gives them, and its code with them.
+    fn body(&self, o: usize, out: &mut Vec<Token>, given: &mut Labels) -> Result<()> {
+        let toks = self.toks;
+        let c = self.close[o];
+        out.push(toks[o].clone());
+        let mut j = o + 1;
+        let mut labels: Vec<(Rc<str>, Pos)> = Vec::new();
+        if j < c && self.check(j) {
+            let e = self.close[j];
+            let mut b = j + 1;
+            while b < e && !self.bar(b) {
+                b = self.next(b);
+            }
+            if b < e {
+                labels = self.labels(j + 1, b)?;
+                given.given.push((toks[j].pos, labels.clone()));
+                out.push(toks[j].clone());
+                self.guards(b + 2, e, &labels, toks[b].pos, out)?;
+            } else {
+                out.extend_from_slice(&toks[j..e]);
+            }
+            out.extend_from_slice(&toks[e..e + 5]);
+            j = e + 5;
+        }
+        if labels.is_empty() {
+            self.walk(j, c, None, out, given)?;
+            out.push(toks[c].clone());
+            return Ok(());
+        }
+        let cx = Labeled {
+            labels: &labels,
+            at: toks[o].pos,
+            inside: false,
+        };
+        // What it leaves, a check last, says types: a label in it is refused.
+        let mut t = c;
+        let mut k = j;
+        while k < c {
+            if self.check(k) && self.close[k] + 5 == c {
+                t = k;
+                break;
+            }
+            k = self.next(k);
+        }
+        if self.bar(j) {
+            let at = toks[j].pos;
+            let tok = |tok| Token { tok, pos: at };
+            out.push(tok(Tok::Open(b'[')));
+            for (n, p) in &labels {
+                out.push(Token {
+                    tok: Tok::Name(n.clone()),
+                    pos: *p,
+                });
+                out.push(Token {
+                    tok: Tok::Apply,
+                    pos: *p,
+                });
+            }
+            out.extend_from_slice(&toks[j..j + 2]);
+            self.walk(j + 2, t, Some(&cx), out, given)?;
+            out.push(tok(Tok::Close(b']')));
+            out.push(tok(Tok::Apply));
+        } else {
+            self.walk(j, t, Some(&cx), out, given)?;
+        }
+        if t < c {
+            let mut k = t + 1;
+            while k < self.close[t] {
+                if let (Tok::Name(n), Some(Tok::Apply)) =
+                    (&toks[k].tok, toks.get(k + 1).map(|t| &t.tok))
+                    && labels.iter().any(|l| &l.0 == n)
+                {
+                    return Err(Error::new(
+                        Kind::Syntax,
+                        Some(toks[k].pos),
+                        format!(
+                            "a body's last check says what it leaves, types, and `{n}` is a \
+                             label: check it in a check before"
+                        ),
+                    ));
+                }
+                k = self.next(k);
+            }
+            self.walk(t, c, None, out, given)?;
+        }
+        out.push(toks[c].clone());
+        Ok(())
+    }
+
+    /// The labels from `from` to a check's `|` at `to`: names, none one
+    /// letter, none twice.
+    fn labels(&self, from: usize, to: usize) -> Result<Vec<(Rc<str>, Pos)>> {
+        let toks = self.toks;
+        let syntax = |at: Pos, msg: String| Error::new(Kind::Syntax, Some(at), msg);
+        let mut labels: Vec<(Rc<str>, Pos)> = Vec::new();
+        let mut k = from;
+        while k < to {
+            let pos = toks[k].pos;
+            match use_at(toks, k) {
+                Some((n, 3)) => {
+                    return Err(syntax(
+                        pos,
+                        format!(
+                            "`{n}` is one letter, a type variable in a check, and a label is \
+                             not: `< text idx | string i64 >.`"
+                        ),
+                    ));
+                }
+                Some((n, 2))
+                    if k + 2 <= to
+                        && !matches!(&**n, "_" | "!" | ";" | "|")
+                        && !n.contains('.') =>
+                {
+                    if labels.iter().any(|l| &l.0 == n) {
+                        return Err(syntax(pos, format!("`{n}` labels two of the inputs")));
+                    }
+                    labels.push((n.clone(), pos));
+                    k += 2;
+                }
+                _ => {
+                    return Err(syntax(
+                        pos,
+                        "only labels come before a check's `|`, one for each input, the \
+                         deepest first: `< text idx | string i64 >.`"
+                            .into(),
+                    ));
+                }
+            }
+        }
+        if labels.is_empty() {
+            return Err(syntax(
+                toks[to].pos,
+                "a check's `|` comes after the labels of its inputs, and this one gives \
+                 none: `< text idx | string i64 >.`"
+                    .into(),
+            ));
+        }
+        if labels.len() > 23 {
+            return Err(Error::new(
+                Kind::Limit,
+                Some(toks[from].pos),
+                "a check labels at most 23 inputs, as many as a bracket's letters",
+            ));
+        }
+        Ok(labels)
+    }
+
+    /// A first check's code after its labels, from `from` to `to`: a guard
+    /// after all its types is given them, as a bracket naming its inputs
+    /// would, `[ text pre | text length pre length ge ] ?`; one before a
+    /// type sees only the inputs before it, so it is not.
+    fn guards(
+        &self,
+        from: usize,
+        to: usize,
+        labels: &[(Rc<str>, Pos)],
+        bar: Pos,
+        out: &mut Vec<Token>,
+    ) -> Result<()> {
+        let toks = self.toks;
+        let guard = |k: usize| -> Option<usize> {
+            match &toks[k].tok {
+                Tok::Open(_) => {
+                    let h = self.close[k];
+                    (toks.get(h + 1).map(|t| &t.tok) == Some(&Tok::Test)).then_some(h + 2)
+                }
+                Tok::Name(_) if toks.get(k + 1).map(|t| &t.tok) == Some(&Tok::Test) => Some(k + 2),
+                _ => None,
+            }
+        };
+        // Whether only guards follow `k`.
+        let last = |mut k: usize| {
+            while k < to {
+                match guard(k) {
+                    Some(e) => k = e,
+                    None => return false,
+                }
+            }
+            true
+        };
+        let mut k = from;
+        while k < to {
+            let Tok::Open(_) = toks[k].tok else {
+                out.push(toks[k].clone());
+                k += 1;
+                continue;
+            };
+            let h = self.close[k];
+            let Some(e) = guard(k) else {
+                out.extend_from_slice(&toks[k..=h]);
+                k = h + 1;
+                continue;
+            };
+            let mut b = k + 1;
+            while b < h && !self.bar(b) {
+                b = self.next(b);
+            }
+            let names_own = b < h;
+            let uses = toks[k + 1..h]
+                .iter()
+                .find(|t| matches!(&t.tok, Tok::Name(n) if labels.iter().any(|l| &l.0 == n)));
+            if last(e) && !names_own {
+                out.push(toks[k].clone());
+                for (n, p) in labels {
+                    out.push(Token {
+                        tok: Tok::Name(n.clone()),
+                        pos: *p,
+                    });
+                    out.push(Token {
+                        tok: Tok::Apply,
+                        pos: *p,
+                    });
+                }
+                for tok in [Tok::Name("|".into()), Tok::Apply] {
+                    out.push(Token { tok, pos: bar });
+                }
+                out.extend_from_slice(&toks[k + 1..e]);
+            } else if let (Some(u), false) = (uses, names_own) {
+                return Err(Error::new(
+                    Kind::Syntax,
+                    Some(u.pos),
+                    "a guard sees the labels after all the inputs' types: `< text pre | \
+                     string string [ text length pre length ge ] ? >.`",
+                ));
+            } else {
+                out.extend_from_slice(&toks[k..e]);
+            }
+            k = e;
+        }
+        Ok(())
+    }
 }
 
 /// A name used in code at `i`, and how many tokens spell it: `rate .`, or a
@@ -293,8 +731,9 @@ impl Names<'_> {
         let (own, start) = if made == Made::Top {
             (Vec::new(), from)
         } else if self.bodies.contains(&at) {
-            // A definition names nothing: a bracket in its body does
-            // (doc/design/SYMBOLIC-FORTH.md 6.32).
+            // A definition names nothing but by its first check's labels,
+            // which `labeled` has taken (doc/design/SYMBOLIC-FORTH.md 6.32,
+            // 33): a bracket in its body does.
             let mut j = from;
             while j < to && !self.bar(j) {
                 j = match toks[j].tok {
@@ -305,8 +744,9 @@ impl Names<'_> {
             if j < to {
                 return Err(syntax(
                     toks[j].pos,
-                    "a definition names no inputs, a bracket in its body does: \
-                     `growth: < f64 f64 >. [ rate term | rate 1 + term ^ ] . ;`"
+                    "a body's `|` comes right after its first check, which labels its \
+                     inputs, `all: < text lo hi | string i64 i64 >. | text 1 lo hi span … ;`, \
+                     or a bracket in it names its own, `[ rate term | rate 1 + term ^ ] .`"
                         .into(),
                 ));
             }
@@ -318,8 +758,8 @@ impl Names<'_> {
             return Err(syntax(
                 at,
                 if made == Made::Types {
-                    "a signature names no inputs, its letters being types, `< a a >.`; \
-                     the names are its body's, `[ x y | … ]`"
+                    "a signature labels its inputs only as a body's first check, \
+                     `split-at: < text idx | string i64 >. … ;`, its letters being types"
                 } else {
                     "a string names no inputs, its text coming first; give it them on the \
                      stack, `rate \"\\_\"`"

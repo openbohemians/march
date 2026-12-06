@@ -196,7 +196,14 @@ fn serve_gives_the_views_as_json() {
     // what it leaves, as its check found it (doc/design/VIEWS.md 7).
     let json = march8::serve::views("sign: < i64 [ num | num 0 gt ] ? >. drop 1 ;\n");
     assert!(json.contains(
-        "\"sig\":{\"inputs\":\"i64\",\"guards\":[\"[ num | num 0 gt ] ?\"]},\"leaves\":[\"int#\"]"
+        "\"sig\":{\"inputs\":\"i64\",\"guards\":[\"[ num | num 0 gt ] ?\"],\"labels\":[]},\
+         \"leaves\":[\"int#\"]"
+    ));
+    // And the labels its first check gives its inputs, if it gives them
+    // (doc/design/SYMBOLIC-FORTH.md 33).
+    let labeled = march8::serve::views("sign: < count | i64 [ count 0 gt ] ? >. drop 1 ;\n");
+    assert!(labeled.contains(
+        "\"sig\":{\"inputs\":\"i64\",\"guards\":[\"[ count 0 gt ] ?\"],\"labels\":[\"count\"]}"
     ));
     // And its context, what it is chosen by, for a namespace's words by
     // context (doc/design/VIEWS.md 9): its inputs' types, and its

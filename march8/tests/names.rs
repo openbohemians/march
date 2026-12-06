@@ -172,7 +172,10 @@ fn only_names_come_before_the_bar() {
     );
     says("[ x | _ ] .", "names its inputs, so it has no `_`");
     // A signature's letters are types, and a string's text comes first.
-    says("< x | x > !", "a signature names no inputs");
+    says(
+        "< x | x > !",
+        "a signature labels its inputs only as a body's first check",
+    );
     says("\"\\[ x | x ]\"", "a string names no inputs");
 }
 

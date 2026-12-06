@@ -523,7 +523,7 @@ function typeNames() {
 // outside any bracket, and a bracket's own inside it, a sequence or a map
 // inside seeing them too, a quotation not (march8/docs/MACHINE.md).
 const MARKS = new Set(["[", "]", "(", ")", "{", "}", "<", ">", "|", "[|", "|]", ">.", ".", "!", "?", ";", "…"]);
-function inked(text, all = false, given = []) {
+function inked(text, all = false, given = [], checked = []) {
   const types = typeNames();
   const span = (cls, t, h) => `<span class="${cls}"${h === undefined ? "" : ` style="--h:${h}"`}>${esc(t)}</span>`;
   const ps = pieces(text);
@@ -534,7 +534,8 @@ function inked(text, all = false, given = []) {
     if (kind === "string") return span("k-lit", t, HUES.string);
     if (opens(t)) {
       const top = seen[seen.length - 1];
-      seen.push(t === "[" ? new Set(ownNames(ps, i)) : top);
+      seen.push(t === "[" ? new Set(ownNames(ps, i))
+        : t === "<" && seen.length === 1 ? new Set([...top, ...checked]) : top);
     }
     else if (closes(t) && seen.length > 1) seen.pop();
     if (MARKS.has(t)) return span("k-mark", t);
@@ -728,8 +729,11 @@ function cell(r, col, blank, isCore) {
   // Code in colour, but in a row that fails, red, or one not of clauses.
   const code = ["takes", "context", "leaves", "body"].includes(col) && shown && v !== NOTHING
     && !r.fails && !r.list && !space && !r.draft;
-  const given = r.cells && r.cells.used && r.cells.used[col] ? r.cells.names.split(/\s+/).filter(Boolean) : [];
-  const html = code ? inked(shown, col === "takes" || col === "leaves", given) : esc(shown);
+  const listed = r.cells ? r.cells.names.split(/\s+/).filter(Boolean) : [];
+  const given = r.cells && r.cells.used && r.cells.used[col] ? listed : [];
+  // A signature's labels are seen in the checks in its body as well.
+  const checked = r.cells && r.cells.labeled && col === "body" ? listed : [];
+  const html = code ? inked(shown, col === "takes" || col === "leaves", given, checked) : esc(shown);
   return `<td data-col="${col}"${blank ? ` data-blank="1"` : ""}${on ? ` class="${on}"` : ""}${title}${holder}>${html}</td>`;
 }
 const firstLine = s => (s.includes("\n") ? s.slice(0, s.indexOf("\n")) + " …" : s);
@@ -932,6 +936,7 @@ function mainSpans() {
 // written back after it.
 function cellsOf(k, lines) {
   const guards = k.sig ? k.sig.guards : [];
+  if (k.sig && k.sig.labels && k.sig.labels.length) return labeledCells(k, lines);
   const g = guards.length === 1 ? named(guards[0], "?") : null;
   const { body, outs } = outsOf(bodyIn(k.text));
   const b = named(body, ".");
@@ -944,6 +949,27 @@ function cellsOf(k, lines) {
     body: uses(b) ? `| ${b.inner}` : body,
     comment: lines ? commentAbove(lines, k.at[0]).text : "",
     used: { context: uses(g), body: uses(b) },
+    outs,
+  };
+}
+
+// The cells of a clause whose signature labels its inputs
+// (SYMBOLIC-FORTH.md 33): the labels its names, which a guard after its
+// types sees, shown beginning with `|` where it uses them, and a body
+// beginning with `|` as it is written.
+function labeledCells(k, lines) {
+  const { labels, guards } = k.sig;
+  const { body, outs } = outsOf(bodyIn(k.text));
+  const g = guards.length === 1 ? whenText(guards) : null;
+  const sees = g !== null && g !== guards[0] && [...wordsIn(g)].some(w => labels.includes(w[2]));
+  return {
+    names: labels.join(" "),
+    takes: k.sig.inputs,
+    context: sees ? `| ${g}` : whenText(guards),
+    body,
+    comment: lines ? commentAbove(lines, k.at[0]).text : "",
+    used: { context: sees, body: /^\|(\s|$)/.test(body) },
+    labeled: true,
     outs,
   };
 }
@@ -999,14 +1025,23 @@ function clauseIn(key, from) {
 }
 const locate = key => clauseIn(key, textClauses().get(key));
 
-// A clause's signature from its text, as march8 serve reads one: a bracket
-// and a `?`, or a word ending in `?`, a guard; the rest its inputs.
+// A clause's signature from its text, as march8 serve reads one: the
+// labels of its inputs, if it gives them before a `|` outside its brackets
+// (SYMBOLIC-FORTH.md 33); a bracket and a `?`, or a word ending in `?`, a
+// guard; the rest its inputs.
 function sigIn(text) {
   const ws = [...wordsIn(text)].map(w => w[2]);
   if (ws[1] !== "<") return null;
   const j = closing(ws, 1);
   if (j < 0 || ws[j] !== ">.") return null;
-  const sig = ws.slice(2, j), kinds = [], guards = [];
+  let sig = ws.slice(2, j), labels = [], depth = 0;
+  const bar = sig.findIndex(w => {
+    if (opens(w)) depth++;
+    else if (closes(w)) depth--;
+    return depth === 0 && w === "|";
+  });
+  if (bar >= 0) [labels, sig] = [sig.slice(0, bar), sig.slice(bar + 1)];
+  const kinds = [], guards = [];
   for (let k = 0; k < sig.length; ) {
     const e = sig[k] === "[" ? closing(sig, k) : -1;
     if (e > 0 && sig[e + 1] === "?") {
@@ -1015,7 +1050,7 @@ function sigIn(text) {
     } else if (sig[k].length > 1 && sig[k].endsWith("?")) guards.push(sig[k++]);
     else kinds.push(sig[k++]);
   }
-  return { inputs: kinds.join(" "), guards };
+  return { inputs: kinds.join(" "), guards, labels };
 }
 
 // Where the bracket opened by the word at `k` closes, or -1.
@@ -1697,7 +1732,7 @@ function saveCell(key, col, text) {
   if (r && r.list) return writeList(r.ns, r.list, text);
   if (col === "word") return inTurn(() => renameWord(r.name, pathIn(r.ns, text.trim())));
   if (col === "comment") return inTurn(() => writeComment(key, text));
-  if (col === "names" && r && !r.cells.used.context && !r.cells.used.body) {
+  if (col === "names" && r && !r.cells.labeled && !r.cells.used.context && !r.cells.used.body) {
     if (split(text).length) pending.set(key, split(text));
     else pending.delete(key);
     behind = true;
@@ -1711,6 +1746,7 @@ function saveCell(key, col, text) {
       return;
     }
     const v = { ...cellsOf(k, null), [col]: text.trim() };
+    if (v.labeled) return saveLabeled(key, col, v, k);
     let names = split(v.names);
     if (!names.length && pending.has(key)) names = pending.get(key);
     const uses = t => t.startsWith("|");
@@ -1724,6 +1760,22 @@ function saveCell(key, col, text) {
     if (uses(v.context) || uses(v.body)) pending.delete(key);
     await rewrite(key, true, { inputs: split(v.takes).join(" "), when, body, sigChanged, bodyChanged });
   });
+}
+
+// A cell of a clause whose signature labels its inputs written back as it
+// is written (SYMBOLIC-FORTH.md 33): the labels before the `|` of its
+// signature, a condition that uses them a guard without names, and a body
+// beginning with `|` as it is.
+async function saveLabeled(key, col, v, k) {
+  const split = t => t.trim().split(/\s+/).filter(Boolean);
+  const names = split(v.names), takes = split(v.takes).join(" ");
+  const raw = !!(k.sig && k.sig.guards.length > 1);
+  const when = v.context.startsWith("|") ? `[ ${v.context.slice(1).trim()} ] ?` : guardText(v.context, raw);
+  const inputs = names.length ? `${names.join(" ")} | ${takes}` : takes;
+  const outs = v.outs || "";
+  const body = !outs ? v.body : v.body ? v.body + outs : outs.trim();
+  const sigChanged = col === "takes" || col === "context" || col === "names";
+  await rewrite(key, true, { inputs, when, body, sigChanged, bodyChanged: col === "body" });
 }
 
 // A word renamed in the store, or moved, given a path: the store changes

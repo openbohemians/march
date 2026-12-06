@@ -1824,6 +1824,96 @@ Settled (Thomas, 2026-10-15):
     one-letter key may be, `{ x: < f64 > ; }`, a record type's field
     (built with records, 2026-10-24, TYPES.md 2.11); an entry of anything
     but a type is not built yet.
+33. **Names are labels** (Thomas, 2026-12-05: "So what we need is for the
+    names to be independent of the body"; 2026-12-06: "we have crossed
+    back over", and "the text form becomes *presentation*"). The names of
+    31 lived in a bracket, and `compiler/lower.march` came to have one
+    around nearly every body, some with words after it, `[ … ] . more`, a
+    bracket being the only place to say what is on the stack. That is the
+    local-variable program Thomas feared. The names now belong to the
+    clause, apart from its body:
+
+    ```
+    split-at: < text idx | string i64 >. over over upto rot rot 1 + from ;
+    starts:   < text pre | string string [ text length pre length ge ] ? >.
+      swap over length upto eq ;
+    all:      < text lo hi | string i64 i64 >. | text 1 lo hi span text length 1 + eq ;
+    ```
+
+    - **A signature labels its inputs,** before a bar, one per input,
+      deepest first, as 31's bracket does, all or none. The labels are a
+      row apart from the types, as a FORTH stack comment is. Weighed and
+      set aside: a map, `< text: string idx: i64 >`, which Thomas feared
+      would make "almost every word's input … record like".
+    - **A guard sees the labels** unmarked, `[ text length pre length ge
+      ] ?`.
+    - **A body using them starts with a bar,** as if it were wrapped,
+      `[ text lo hi | … ] .` (Thomas: "that simply indicates the whole
+      body is wrapped"). Stack code comes first (2026-10-26), and the bar
+      is for real juggling, as in `all`. Of eleven words of
+      `lower.march` rewritten as stack code with labels (2026-12-05),
+      the copy lowering everything byte for byte as the original does,
+      `all` alone kept the bar.
+    - **A check anywhere may give labels** (Thomas: "you might be able
+      to write something like `< text idx text idx >` anywhere in the
+      code"), a stack comment that is checked:
+
+      ```
+      split-at: < text idx | string i64 >.
+        over over < text idx text idx >.
+        upto      < text idx string >.
+        rot rot   < string text idx >.
+        1 + from ;
+      ```
+
+      A label follows its value through `dup`, `over`, `swap`, `rot`
+      and `dip`; a value a word computes has none, so the check gives
+      its type. A label checks the place, not only the type: a check of
+      `< lo hi >` after the two `i64`s were swapped fails. Each word in a
+      check is a type, a letter (a type variable), or a label the value
+      at that place carries; any other word is refused, so a misspelt
+      type is an error, not a new name. A label is never one letter, a
+      letter being a type variable, nor a type's name, refused where it
+      is given, so no word is both, and a check needs no variant of its
+      own. Thomas offered one, `< … >?`, and left the choice open ("I
+      leave that to you"); it is left out, since `?` marks a guard, a
+      test that picks a clause, where a check must hold. A check of types alone works already and
+      stays code in Low Stack, `[ string . i64 . ] sig# ! .`.
+    - **Labels are High Stack:** Low Stack has none, and the store keeps
+      them beside the code, as it keeps the names of inputs now
+      (STORE.md 3). This revises 31, which set aside labels in the
+      signature, and 32, by which a definition named nothing. A bracket
+      in a body may still name its inputs (31) for a part of it.
+
+    Built in march8 (2026-12-06). The reader takes a first check's labels
+    before it writes names as letters. It drops them and the `|`; gives a
+    guard after all the types the labels as names, `[ text pre | … ] ?`,
+    so it is read as 31's is; wraps a body beginning with `|`, up to a
+    last check, as `[ text lo hi | … ] .`; and writes a label in a check in
+    the body's own code as its input's place, `b input# .`, the letter
+    counted from the top of the inputs as 31's names are. So Low Stack has
+    no names, and one more word, `input#`, read by places. In the stage
+    each input of a clause being applied is given an id, which moving or
+    copying the value keeps and a value a word makes does not have; a word
+    that only moves values, `over` or `rot`, is applied in place, so its
+    values keep theirs, and a choice made as the program runs keeps none.
+    In a check, `input#` gives the type of the input at that place, and
+    the check then says the place holds that input: `swap < text lo hi >.`
+    fails, "expected `lo` as the second value from the top, found `hi`".
+    The reader gives the labels to the stage beside the code, as the store
+    keeps them beside it, for its messages, to refuse a label that is a
+    type's name, `num` among them, and to refuse a check that labels more
+    or fewer than its inputs. The table and the page read the labels as a
+    clause's names, a guard using them shown beginning with `|`, the page
+    marks them in italic in a check, and it writes a cell of a labeled
+    clause back in that form; a clause it adds is written as before. Not
+    built: a check inside a bracket of the body, a quotation's above all,
+    sees no labels, and one using them is refused, as a quotation sees no
+    names (31); a guard before a type sees none, and one using them is
+    refused; a label in the last check, which `;` reads as what the body
+    leaves, is refused; a label is refused as a type's name only where a
+    source is compiled, not by `march8 lower`, which has no types; and
+    `compiler/lower.march`, the reader in March, does not read labels yet.
 
 Open: for rules (25), what a group that may not match leaves,
 refused for now, and how an import names one alone; and the symbol for

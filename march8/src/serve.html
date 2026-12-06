@@ -15,10 +15,15 @@
   font-family: "Adwaita Mono"; font-weight: 600 900;
   src: local("Adwaita Mono Bold"), local("Adwaita-Mono-Bold"), url(/fonts/AdwaitaMono-Bold.woff) format("woff");
 }
+@font-face {
+  font-family: "Adwaita Mono"; font-weight: 100 500; font-style: italic;
+  src: local("Adwaita Mono Italic"), local("Adwaita-Mono-Italic"), url(/fonts/AdwaitaMono-Italic.woff) format("woff");
+}
 :root {
   --bg: #f7f6f2; --panel: #ffffff; --fg: #1d1d1f; --muted: #6d6c70;
   --line: #e2dfd8; --accent: #2f62c8; --bad: #b8322a; --warn: #a86a12;
   --code: #f1efe9; --pick: #e8eefc; --cell-l: 89%; --cell-s: 55%; --rule: #cdc8bd;
+  --ink-l: 36%; --ink-s: 60%;
   --mono: "Adwaita Mono", monospace;
   --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -27,12 +32,14 @@
     --bg: #141416; --panel: #1b1b1e; --fg: #e7e5e1; --muted: #9b9aa0;
     --line: #2d2d31; --accent: #82a8ff; --bad: #ff7a6e; --warn: #e2ab55;
     --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%; --rule: #45454c;
+    --ink-l: 72%; --ink-s: 65%;
   }
 }
 :root[data-theme="dark"] {
   --bg: #141416; --panel: #1b1b1e; --fg: #e7e5e1; --muted: #9b9aa0;
   --line: #2d2d31; --accent: #82a8ff; --bad: #ff7a6e; --warn: #e2ab55;
   --code: #232327; --pick: #253150; --cell-l: 27%; --cell-s: 40%; --rule: #45454c;
+  --ink-l: 72%; --ink-s: 65%;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -228,6 +235,15 @@ textarea.field { font: 13px/20px var(--mono); resize: none; white-space: pre; ov
 .clauses tr.draft td.edit:empty::before { content: attr(data-holder); color: var(--muted); }
 .clauses tr.fails td { color: var(--bad); }
 .clauses td.quiet { color: var(--muted); }
+/* A cell's code in colour (doc/design/VIEWS.md 13): each literal in the
+   colour of its type in the stack, a type's name in its own; comments and
+   marks quiet; a name defined in bold; the names a bracket gives its
+   inputs in italic, as a variable is in mathematics. */
+.k-lit, .k-type { color: hsl(var(--h) var(--ink-s) var(--ink-l)); }
+.k-mark, .k-comment { color: var(--muted); }
+.k-comment { font-style: italic; }
+.k-head { font-weight: 700; }
+.k-name, .clauses td[data-col="names"] { font-style: italic; }
 /* A namespace in the table, pressed to show its own table; above the table,
    the path to the namespace it shows. */
 .clauses tr.space td { cursor: pointer; }
@@ -456,6 +472,89 @@ function hue(name) {
   return Math.round(((h >>> 0) * 137.508) % 360);
 }
 
+// Code as its pieces, each its kind and its text, all of the text kept:
+// each word or string as `wordsIn` finds it, and between them spaces and
+// comments, `--` to the line's end.
+function pieces(text) {
+  const out = [];
+  const between = g => {
+    for (let i = 0; i < g.length;) {
+      const blank = /\s/.test(g[i]);
+      let j = i;
+      if (blank) while (j < g.length && /\s/.test(g[j])) j++;
+      else j = g.indexOf("\n", i) < 0 ? g.length : g.indexOf("\n", i);
+      out.push([blank ? "space" : "comment", g.slice(i, j)]);
+      i = j;
+    }
+  };
+  let k = 0;
+  for (const [from, to, w] of wordsIn(text)) {
+    between(text.slice(k, from));
+    out.push([w[0] === '"' ? "string" : "word", w]);
+    k = to;
+  }
+  between(text.slice(k));
+  return out;
+}
+
+// The names of the types the views have met, the program's and the core's,
+// made again when either is read again.
+let typed = null;
+function typeNames() {
+  if (typed && typed.data === data && typed.core === core) return typed.names;
+  const names = new Set(Object.keys(HUES));
+  const add = t => String(t).split(/\s+/).forEach(n => n.length > 1 && /^[\w#-]+$/.test(n) && !/^\d/.test(n) && names.add(n));
+  for (const src of [data, core].filter(Boolean)) {
+    for (const k of src.steps) {
+      for (const s of k.steps || []) (s.stack || []).forEach(add);
+      if (k.context) k.context.inputs.forEach(add);
+      (k.leaves || []).forEach(add);
+    }
+  }
+  typed = { data, core, names };
+  return names;
+}
+
+// Code in colour, as HTML: a literal in the colour of its type in the
+// stack, a number as `int#` or `dec#`, a string as `string`, a symbol as
+// `sym`; a type's name in its own, every word one if `all`; marks and
+// comments quiet; a name defined in bold; and in italic the names a
+// bracket gives its inputs, wherever they are seen: `given`, the clause's,
+// outside any bracket, and a bracket's own inside it, a sequence or a map
+// inside seeing them too, a quotation not (march8/docs/MACHINE.md).
+const MARKS = new Set(["[", "]", "(", ")", "{", "}", "<", ">", "|", "[|", "|]", ">.", ".", "!", "?", ";", "…"]);
+function inked(text, all = false, given = []) {
+  const types = typeNames();
+  const span = (cls, t, h) => `<span class="${cls}"${h === undefined ? "" : ` style="--h:${h}"`}>${esc(t)}</span>`;
+  const ps = pieces(text);
+  const seen = [new Set(given)];
+  return ps.map(([kind, t], i) => {
+    if (kind === "space") return esc(t);
+    if (kind === "comment") return span("k-comment", t);
+    if (kind === "string") return span("k-lit", t, HUES.string);
+    if (opens(t)) {
+      const top = seen[seen.length - 1];
+      seen.push(t === "[" ? new Set(ownNames(ps, i)) : top);
+    }
+    else if (closes(t) && seen.length > 1) seen.pop();
+    if (MARKS.has(t)) return span("k-mark", t);
+    if (seen[seen.length - 1].has(t)) return span("k-name", t);
+    if (/^[-+]?\d/.test(t)) return span("k-lit", t, HUES[t.includes(".") ? "dec#" : "int#"]);
+    if (t.length > 1 && t.endsWith("'")) return span("k-lit", t, HUES.sym);
+    if (t.length > 1 && t.endsWith(":")) return span("k-head", t);
+    if (all || types.has(t)) return span("k-type", t, hue(t));
+    return esc(t);
+  }).join("");
+}
+
+// The names a bracket opened at piece `i` gives its inputs, those before
+// its bar, or none.
+function ownNames(ps, i) {
+  const ws = ps.slice(i + 1).filter(p => p[0] === "word" || p[0] === "string").map(p => p[1]);
+  const bar = ws.findIndex(w => MARKS.has(w) || opens(w) || closes(w) || w[0] === '"');
+  return bar > 0 && ws[bar] === "|" ? ws.slice(0, bar) : [];
+}
+
 // Each step with the stack after it beneath, the deepest at the bottom,
 // so a value left in place stays on its row.
 function diagram(c, link = true) {
@@ -626,7 +725,12 @@ function cell(r, col, blank, isCore) {
   const holder = r.draft && edits ? ` data-holder="${HOLDERS[col]}"` : "";
   const shown = unsaid ? UNSAID[r.list] : blank || !v ? "" : v === NOTHING ? "none" : firstLine(v);
   const on = cls.filter(Boolean).join(" ");
-  return `<td data-col="${col}"${blank ? ` data-blank="1"` : ""}${on ? ` class="${on}"` : ""}${title}${holder}>${esc(shown)}</td>`;
+  // Code in colour, but in a row that fails, red, or one not of clauses.
+  const code = ["takes", "context", "leaves", "body"].includes(col) && shown && v !== NOTHING
+    && !r.fails && !r.list && !space && !r.draft;
+  const given = r.cells && r.cells.used && r.cells.used[col] ? r.cells.names.split(/\s+/).filter(Boolean) : [];
+  const html = code ? inked(shown, col === "takes" || col === "leaves", given) : esc(shown);
+  return `<td data-col="${col}"${blank ? ` data-blank="1"` : ""}${on ? ` class="${on}"` : ""}${title}${holder}>${html}</td>`;
 }
 const firstLine = s => (s.includes("\n") ? s.slice(0, s.indexOf("\n")) + " …" : s);
 const HOLDERS = { word: "its name", names: "names", takes: "what it takes", context: "when", body: "its body", comment: "" };

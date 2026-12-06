@@ -22,8 +22,9 @@ const PAGE: &str = include_str!("serve.html");
 /// `pyftsubset AdwaitaMono-Regular.ttf --flavor=woff --layout-features='*'
 /// --unicodes=U+0020-007E,U+00A0-017F,U+0370-03FF,U+2000-206F,U+2070-209F,
 /// U+20A0-20CF,U+2100-214F,U+2190-21FF,U+2200-22FF,U+2300-23FF,U+2500-257F,
-/// U+25A0-25FF,U+27C0-27EF,U+FFFD`, and the same for Bold.
-const FONTS: [(&str, &[u8]); 2] = [
+/// U+25A0-25FF,U+27C0-27EF,U+FFFD`, and the same for Bold and Italic, the
+/// italic for the names a bracket gives its inputs (doc/design/VIEWS.md 13).
+const FONTS: [(&str, &[u8]); 3] = [
     (
         "/fonts/AdwaitaMono-Regular.woff",
         include_bytes!("fonts/AdwaitaMono-Regular.woff"),
@@ -31,6 +32,10 @@ const FONTS: [(&str, &[u8]); 2] = [
     (
         "/fonts/AdwaitaMono-Bold.woff",
         include_bytes!("fonts/AdwaitaMono-Bold.woff"),
+    ),
+    (
+        "/fonts/AdwaitaMono-Italic.woff",
+        include_bytes!("fonts/AdwaitaMono-Italic.woff"),
     ),
 ];
 

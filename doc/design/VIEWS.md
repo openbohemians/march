@@ -606,3 +606,44 @@ one at a time.
 
 Not yet: values of the global store as rows; names in imports and
 exports kept by hash, so a rename follows them (STORE.md 14).
+
+## 13. Colour
+
+Thomas, 2026-12-03: "One thing that would help is syntax highlighting,
+but that seems tricky. Is there a simple solution? If not, for now and
+cell being edited doesn't need it I suppose, but the other calls could
+with less trouble." For the code pane I proposed drawing a coloured copy
+behind the text; Thomas: "The whole transparency thing seems
+complicated. If we we want to keep the code pane editable then wouldn't
+we use an off the shelf component library." Of the cells now and an
+editor library later, or both at once, he chose the cells now ("I meant
+1. I agree with you").
+
+Built 2026-12-03, in the words table:
+
+- **The code cells are in colour,** what it takes, its condition, what
+  it leaves and its body: each literal in the colour its type has in the
+  stack view, a number as `int#` or `dec#`, a string as `string`, a
+  symbol as `sym`; a type's name in its own colour, every word of what
+  it takes and leaves being one; comments and marks (`[ ] | . ! ?` and
+  the rest) quiet; a name defined in bold. Light and dark alike.
+- **The cell being edited is plain,** its colour back when it is left.
+  A row that fails stays all red; imports, exports and a namespace's
+  row are plain.
+- **The words are found as the page finds them elsewhere,** strings and
+  comments too, so a cell is split one way only.
+- **The names a bracket gives its inputs are in italic** where they are
+  seen, as a variable is in mathematics. Thomas: "the names, e.g. "parts
+  sep", where they appear in the body (when `|` is used), they can be
+  italic or bold or however best we might differentiate them." Bold is
+  a name defined, so italic. A clause's names in its condition and body;
+  a bracket's own inside it; a sequence or a map inside sees them, a
+  quotation does not (march8/docs/MACHINE.md), so they are not marked
+  in one. The names column is in italic too, to match (Thomas: "I
+  wonder if the names columns should be italic too to match?").
+  Adwaita Mono's own italic is embedded beside its regular and bold,
+  cut the same way (116 KB). Names in a string's `\[ … ]` are not
+  marked yet.
+
+Next: an editor component for the code pane, CodeMirror, embedded in
+march8 as the fonts are, with a mode for March from the same pieces.

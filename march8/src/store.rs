@@ -2409,7 +2409,7 @@ mod tests {
         // Every clause of lower.march, its hashes put back as the names of
         // the words they are, found in the store; the types and records,
         // which have no clauses, by each definition.
-        assert_eq!(verify(LOWER).unwrap(), 269);
+        assert_eq!(verify(LOWER).unwrap(), 385);
     }
 
     #[test]

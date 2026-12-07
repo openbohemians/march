@@ -6,9 +6,9 @@
 --   march8 compiler/lower.march < core/core.march
 --
 -- So far: words, strings, comments, brackets, numbers, names and their
--- marks, bodies, and a bracket's names and `_`s written as letters. Not
--- yet: a string's holes, `[| … |]`, a quotation's power, and escapes by
--- the symbol table.
+-- marks, bodies, a check's labels, and a bracket's names and `_`s written
+-- as letters. Not yet: a string's holes, `[| … |]`, a quotation's power,
+-- and escapes by the symbol table.
 
 -- ---- Text ----
 
@@ -500,10 +500,10 @@ barred-at: < naming tok [ acc item | acc.up length 0 eq ] ? >.
 barred-at: < naming tok [ acc item | acc.cur.barred ] ? >.
   ( "a bracket has one `|`, after the names of its inputs" syntax' ) fail ;
 barred-at: < naming tok [ acc item | acc.cur.open.kind body' eq ] ? >.
-  ( "a definition names no inputs, a bracket in its body does: `growth: < f64 f64 >. [ rate term | rate 1 + term ^ ] . ;`"
+  ( "a body's `|` comes right after its first check, which labels its inputs, `all: < text lo hi | string i64 i64 >. | text 1 lo hi span … ;`, or a bracket in it names its own, `[ rate term | rate 1 + term ^ ] .`"
     syntax' ) fail ;
 barred-at: < naming tok [ acc item | acc.cur.open.kind sig' eq ] ? >.
-  ( "a signature names no inputs, its letters being types, `< a a >.`; the names are its body's, `[ x y | … ]`"
+  ( "a signature labels its inputs only as a body's first check, `split-at: < text idx | string i64 >. … ;`, its letters being types"
     syntax' ) fail ;
 barred-at: < naming tok >. drop [ acc | acc cur' acc.cur head put ] . ;
 
@@ -617,6 +617,279 @@ letters: < tok ary >.
   { cur: { spelling: "" line: 0 kind: top' n: 0 } < tok >. false fresh up: < frame ary > empty }
   < naming >. [ naming-step ] fold cur' at parts' at ;
 
+-- ---- Labels ----
+
+-- Labels (doc/design/SYMBOLIC-FORTH.md 33): a body's first check may
+-- label its inputs before a `|`, one each, the deepest first, `split-at:
+-- < text idx | string i64 >. … ;`. Low Stack has no names, so each is
+-- written as what it stands for (src/read.rs, `labeled`). Dropped from
+-- that check, the labels are given to its guards after its types, `[ text
+-- length pre length ge ] ?` being `[ text pre | … ] ?`, and to a body
+-- beginning with `|`, wrapped, as `[ text lo hi | … ] .`. In a check in
+-- the body's own code, a label is the clause's input by its place, `<
+-- text idx >.` being `[ b input# . a input# . ] sig# ! .`. The pass runs
+-- on the tokens as read, before the letters above, which then write a
+-- guard or a body given labels as any bracket naming its inputs.
+
+-- The labels code is in: its clause's, none if it gives none, the line
+-- the clause begins on, and whether the code is inside a bracket of its
+-- body, where a check sees none of them.
+scope: { labels: < tok ary > ; line: < i64 > ; inside: < bool > ; } ;
+
+-- What the pass does when it reaches a token, and where: closes a
+-- bracket, the labels then those it kept, or ends a body's code in its
+-- labels, closing the bracket that wraps it if it began with `|`.
+job: { stop: < i64 > ; scope: < scope > ; closes: < bool > ; line: < i64 > ; } ;
+
+-- The pass: the tokens read, those written, the one it is at, the labels
+-- the code there is in, and its jobs, the last due first.
+labeling: { toks: < tok ary > ; out: < tok ary > ; pos: < i64 > ; scope: < scope > ;
+  jobs: < job ary > ; } ;
+
+-- How a token changes the depth of brackets: one opened, 1, one closed, -1.
+nesting: < kind [ close' eq ] ? >. drop -1 ;
+nesting: < kind [ tok' eq ] ? >. drop 0 ;
+nesting: < kind >. drop 1 ;
+opens-at: < tok ary i64 >. at kind' at nesting 1 eq ;
+spelling-at: < tok ary i64 >. at spelling' at ;
+
+-- Where the bracket opening at the k-th token closes.
+close-scan: < tok ary i64 i64 [ 0 eq ] ? >. drop swap drop 1 -+ ;
+close-scan: < tok ary i64 i64 >. [ over over at kind' at nesting ] dip + [ 1 + ] dip
+  close-scan < i64 >. ;
+closing: < tok ary i64 >. 1 + 1 close-scan ;
+
+-- Where what is at the k-th token ends: past it, or past its bracket.
+next-at: < tok ary i64 [ opens-at ] ? >. closing 1 + ;
+next-at: < tok ary i64 >. swap drop 1 + ;
+
+-- Where what follows a signature closing at the k-th token begins, if it
+-- is applied, past its `.`, or 0; and where a check, a signature applied,
+-- `< … >.`, opening at the k-th ends, or 0 if none opens there.
+sig-end: < tok ary i64 [ spelling-at "] sig# ! ." starts ] ? >. swap drop 1 + ;
+sig-end: < tok ary i64 [ over over 1 + spelling-at "." starts [ spelling-at "] sig# !" eq ] dip
+  and ] ? >. swap drop 2 + ;
+sig-end: < tok ary i64 >. drop drop 0 ;
+check-ending: < tok ary i64 [ at kind' at sig' eq not ] ? >. drop drop 0 ;
+check-ending: < tok ary i64 >. over swap closing sig-end ;
+check-at: < tok ary i64 >. check-ending 0 gt ;
+
+-- Where a body's last check opens, the body closing at the j-th token,
+-- from the k-th on, or the j-th if it has none.
+last-check: < tok ary i64 i64 [ ge ] ? >. swap drop swap drop ;
+last-check: < tok ary i64 i64 [ [ check-ending ] dip eq ] ? >. drop swap drop ;
+last-check: < tok ary i64 i64 >. [ over swap next-at ] dip last-check < i64 >. ;
+
+-- Whether the k-th token is a bracket's `|`, and where the first at
+-- their level is, from the k-th token to before the j-th, or the j-th.
+bar-at: < tok ary i64 >. spelling-at "| ." eq ;
+bar-scan: < tok ary i64 i64 [ ge ] ? >. drop swap drop ;
+bar-scan: < tok ary i64 i64 [ drop bar-at ] ? >. drop swap drop ;
+bar-scan: < tok ary i64 i64 >. [ over swap next-at ] dip bar-scan < i64 >. ;
+
+-- Where a guard at the k-th token ends, a bracket tested, `[ … ] ?`, or
+-- a name, `integral?`, or 0 if none is there; and whether only guards
+-- are from the k-th token to before the j-th.
+tested-end: < tok ary i64 [ spelling-at "] ?" eq ] ? >. swap drop 1 + ;
+tested-end: < tok ary i64 [ over over 1 + spelling-at "?" eq [ spelling-at "]" eq ] dip and ] ? >.
+  swap drop 2 + ;
+tested-end: < tok ary i64 >. drop drop 0 ;
+guard-end: < tok ary i64 [ opens-at ] ? >. over swap closing tested-end ;
+guard-end: < tok ary i64 [ spelling-at " ?" ends ] ? >. swap drop 1 + ;
+guard-end: < tok ary i64 >. drop drop 0 ;
+guards-only: < tok ary i64 i64 [ ge ] ? >. drop drop drop true ;
+guards-only: < tok ary i64 i64 [ drop guard-end 0 eq ] ? >. drop drop drop false ;
+guards-only: < tok ary i64 i64 >. [ over swap guard-end ] dip guards-only < bool >. ;
+
+-- A token's name as spelled, `text .` being `text`, and whether any of
+-- some words is among those between spaces.
+stem-of: < string >. use-of drop drop ;
+any-among: < string ary string [ drop length 0 eq ] ? >. drop drop false ;
+any-among: < string ary string [ swap first swap among ] ? >. drop drop true ;
+any-among: < string ary string >. [ rest ] dip any-among < bool >. ;
+
+-- The first token from the k-th to before the j-th, at their level, that
+-- is a label, by its name, or "" if none is.
+label-scan: < string ary tok ary i64 i64 [ ge ] ? >. drop drop drop drop "" ;
+label-scan: < string ary tok ary i64 i64 [ drop spelling-at position 0 gt ] ? >.
+  drop rot drop spelling-at stem-of ;
+label-scan: < string ary tok ary i64 i64 >. [ over swap next-at ] dip label-scan < string >. ;
+
+-- The labels so far and a token before a check's `|`: a label, a name,
+-- not one letter, and not given before.
+label-add: < tok ary tok [ spelling' at use-of drop swap drop 3 eq ] ? >.
+  swap drop spelling' at stem-of
+  "`\_` is one letter, a type variable in a check, and a label is not: `< text idx | string i64 >.`"
+  ( _ syntax' ) fail ;
+label-add: < tok ary tok [ spelling' at head-name "" eq ] ? >. drop drop
+  ( "only labels come before a check's `|`, one for each input, the deepest first: `< text idx | string i64 >.`"
+    syntax' ) fail ;
+label-add: < tok ary tok [ spelling' at swap [ spelling' at ] map swap position 0 gt ] ? >.
+  swap drop spelling' at stem-of "`\_` labels two of the inputs" ( _ syntax' ) fail ;
+label-add: < tok ary tok >. push ;
+
+-- The labels from the k-th token to a check's `|` at the j-th.
+labels-given: < tok ary [ length 0 eq ] ? >. drop
+  ( "a check's `|` comes after the labels of its inputs, and this one gives none: `< text idx | string i64 >.`"
+    syntax' ) fail ;
+labels-given: < tok ary [ length 23 gt ] ? >. drop
+  ( "a check labels at most 23 inputs, as many as a bracket's letters" limit' ) fail ;
+labels-given: < tok ary >. ;
+labels-from: < tok ary i64 i64 >. 1 -+ slice < tok ary > empty [ label-add ] fold labels-given ;
+
+-- Where the pass is: the tokens and its place in them, the token there,
+-- where the bracket opening there closes, whether one does, and which
+-- label the token is, or 0.
+toks-here: < labeling >. dup toks' at swap pos' at ;
+tok-here: < labeling >. toks-here at ;
+close-here: < labeling >. toks-here closing ;
+opens-here: < labeling >. toks-here opens-at ;
+label-here: < labeling >. dup scope' at labels' at [ spelling' at ] map swap tok-here spelling' at
+  position ;
+
+-- The pass moved on so many tokens, a token written, and the token where
+-- it is written, the pass past it.
+moved: < labeling i64 >. over pos' at + pos' swap put ;
+wrote: < labeling tok >. over out' at swap push out' swap put ;
+copied: < labeling >. dup tok-here wrote 1 moved ;
+
+-- The tokens where the pass is, to before the k-th, written as they are.
+copied-to: < labeling i64 [ swap pos' at le ] ? >. drop ;
+copied-to: < labeling i64 >. [ copied ] dip copied-to < labeling >. ;
+
+-- The pass with the labels given, and with code inside a bracket.
+labels-set: < labeling tok ary >. [ dup scope' at ] dip labels' swap put scope' swap put ;
+inside-set: < labeling >. dup scope' at inside' true put scope' swap put ;
+
+-- Each label written.
+labels-written: < labeling >. dup scope' at labels' at swap [ wrote ] fold ;
+
+-- The pass in a body's labels: none yet, the line it begins on, and
+-- not inside a bracket of it.
+scope-fresh: < labeling >. dup tok-here line' at < tok ary > empty swap false
+  { labels: _ line: _ inside: _ } < scope >. scope' swap put ;
+
+-- The check where the pass is: where it ends, where its `|` is, its
+-- labels, and the pass with them dropped, past its `|`, which is left.
+check-ended: < labeling >. toks-here check-ending ;
+check-bar: < labeling >. toks-here over over closing [ 1 + ] dip bar-scan ;
+check-labels: < labeling >. dup check-bar [ toks-here 1 + ] dip labels-from ;
+labels-dropped: < labeling >. dup check-bar [ copied ] dip over toks' at over at
+  [ 1 + pos' swap put ] dip ;
+
+-- Whether the bracket where the pass is names its own inputs, `[ x | … ]`,
+-- whether only guards follow it, to before the k-th token, and whether a
+-- label names any token in it.
+names-own: < labeling >. toks-here over over closing dup [ [ 1 + ] dip bar-scan ] dip lt ;
+guard-last: < labeling i64 >. swap dup toks' at swap toks-here guard-end rot guards-only ;
+labels-used: < labeling >. dup scope' at labels' at [ spelling' at stem-of ] map
+  swap toks-here over over closing [ 1 + ] dip 1 -+ slice [ spelling' at stem-of ] map
+  " " join " " swap concat " " concat any-among ;
+
+-- A guard where the pass is, given the labels and the `|`: `[ text length
+-- 0 gt ] ?` written `[ text | text length 0 gt ] ?`.
+given: < labeling tok >. over toks-here guard-end [ [ copied labels-written ] dip wrote ] dip
+  copied-to ;
+
+-- A first check's code after its `|`, to before the k-th token, the `|`
+-- given: a guard after all its types is given the labels, as a bracket
+-- naming its inputs would, `[ text pre | text length pre length ge ] ?`;
+-- one before a type sees only the inputs before it, so it is not.
+guard-written: < labeling i64 tok [ drop drop opens-here not ] ? >. drop drop copied ;
+guard-written: < labeling i64 tok [ drop drop toks-here guard-end 0 eq ] ? >.
+  drop drop dup close-here 1 + copied-to ;
+guard-written: < labeling i64 tok [ drop over names-own not [ guard-last ] dip and ] ? >.
+  swap drop given ;
+guard-written: < labeling i64 tok [ drop drop dup names-own not swap labels-used and ] ? >.
+  ( "a guard sees the labels after all the inputs' types: `< text pre | string string [ text length pre length ge ] ? >.`"
+    syntax' ) fail ;
+guard-written: < labeling i64 tok >. drop drop dup toks-here guard-end copied-to ;
+guards: < labeling i64 tok [ drop swap pos' at le ] ? >. drop drop ;
+guards: < labeling i64 tok >. over over [ [ guard-written ] dip ] dip guards < labeling >. ;
+
+-- A body's first check, where the pass is, if it is one: as it is if it
+-- gives no labels; if it does, its `[`, its labels and `|` dropped, its
+-- guards given them, and its `]` and what follows.
+first-check: < labeling [ toks-here check-at not ] ? >. ;
+first-check: < labeling [ dup check-bar swap close-here eq ] ? >. dup check-ended copied-to ;
+first-check: < labeling >. dup check-labels labels-set dup check-ended swap dup close-here swap
+  labels-dropped [ swap ] dip guards swap copied-to ;
+
+-- A body's last check, where the pass is: a label in it is refused.
+last-label: < labeling [ toks-here check-at not ] ? >. drop "" ;
+last-label: < labeling >. dup scope' at labels' at [ spelling' at ] map swap toks-here
+  over over closing [ 1 + ] dip label-scan ;
+labels-unused: < labeling string [ "" eq ] ? >. drop ;
+labels-unused: < labeling string >. swap drop
+  "a body's last check says what it leaves, types, and `\_` is a label: check it in a check before"
+  ( _ syntax' ) fail ;
+last-refused: < labeling >. dup last-label labels-unused ;
+
+-- A check where the pass is, in a labeled body: each label in it, at its
+-- level, written as its input's place, `b input# .`.
+check-part: < labeling [ label-here 0 eq ] ? >. dup toks-here next-at copied-to ;
+check-part: < labeling [ scope' at inside' at ] ? >. dup tok-here spelling' at stem-of
+  swap scope' at line' at
+  "`\_` is a label of the clause on line \_, which a check sees in the body's own code, not inside a bracket of it"
+  ( _ syntax' ) fail ;
+check-part: < labeling >. dup label-here over scope' at labels' at length swap -+ 1 + place-letter
+  " input# ." concat over tok-here line' at tok' 0 tok-of wrote 1 moved ;
+check-code: < labeling i64 [ swap pos' at le ] ? >. drop ;
+check-code: < labeling i64 >. [ check-part ] dip check-code < labeling >. ;
+check-written: < labeling >. dup close-here [ copied ] dip check-code copied ;
+
+-- A bracket naming the inputs opened where the pass is, at a `|`, on the
+-- k-th line: `[`, the labels, and the `|`.
+wrap-opened: < labeling i64 >. "[" swap code' 0 tok-of wrote labels-written copied ;
+
+-- A job for when the pass reaches the k-th token, pushed: the labels the
+-- code is in now, kept to go back to, whether a bracket closes there, and
+-- the line of a `|` whose wrapping bracket closes there, or 0.
+job-for: < labeling i64 bool i64 >. [ [ over scope' at ] dip ] dip
+  { stop: _ scope: _ closes: _ line: _ } < job >. over jobs' at swap push jobs' swap put ;
+
+-- A body where the pass is: a job for its `]`, its `[`, its first check,
+-- and, if that gives labels, a job for where its code in them ends, at
+-- its last check, which says what it leaves, types, or at its `]` if it
+-- has none, wrapped if it begins with `|`.
+labels-end: < labeling >. dup toks-here rot jobs' at last stop' at last-check ;
+labels-ended: < labeling i64 >. over labels-end false rot job-for ;
+body-jobs: < labeling [ scope' at labels' at length 0 eq ] ? >. ;
+body-jobs: < labeling [ toks-here bar-at ] ? >. dup tok-here line' at [ labels-ended ] keep
+  wrap-opened ;
+body-jobs: < labeling >. 0 labels-ended ;
+body-begun: < labeling >. dup close-here true 0 job-for scope-fresh copied first-check body-jobs ;
+
+-- What is where the pass is, written: a token as it is, a body labeled,
+-- a check in a labeled body given its labels' places, or any other
+-- bracket opened, a job for its `]`, and the code inside it.
+step: < labeling [ opens-here not ] ? >. copied ;
+step: < labeling [ tok-here kind' at body' eq ] ? >. body-begun ;
+step: < labeling [ dup scope' at labels' at length 0 gt swap toks-here check-at and ] ? >.
+  check-written ;
+step: < labeling >. dup close-here true 0 job-for copied inside-set ;
+
+-- A job the pass has reached, done: a bracket's `]` written, the labels
+-- then those it kept; or a body's labeled code ended, its wrapping
+-- bracket closed, and its last check refused labels and given none.
+wrap-closed: < labeling i64 [ 0 eq ] ? >. drop ;
+wrap-closed: < labeling i64 >. "] ." swap close' 0 tok-of wrote ;
+job-then: < labeling job [ closes' at ] ? >. [ copied ] dip scope' at scope' swap put ;
+job-then: < labeling job >. line' at wrap-closed last-refused < tok ary > empty labels-set ;
+job-due: < labeling [ jobs' at length 0 eq ] ? >. drop false ;
+job-due: < labeling >. dup pos' at swap jobs' at last stop' at eq ;
+job-done: < labeling >. dup jobs' at last [ dup jobs' at -1 remove jobs' swap put ] dip job-then ;
+
+-- The tokens from where the pass is, a job done where one is due.
+walk: < labeling [ job-due ] ? >. job-done walk < labeling >. ;
+walk: < labeling [ dup pos' at swap toks' at length gt ] ? >. ;
+walk: < labeling >. step walk < labeling >. ;
+
+-- The tokens, labels written as what they stand for.
+unlabeled: < tok ary >. < tok ary > empty 1 < tok ary > empty 0 false
+  { labels: _ line: _ inside: _ } < scope >. < job ary > empty
+  { toks: _ out: _ pos: _ scope: _ jobs: _ } < labeling >. walk out' at ;
+
 -- ---- Writing ----
 
 -- The tokens as Low Stack writes them, each on its line, a blank line
@@ -629,4 +902,4 @@ written: < i64 tok >. [ last item | item.line last gap write item.spelling write
 render: < tok ary >. [ items | items first spelling' at write
   items rest items first line' at [ written ] fold drop "\n;" write ] . ;
 
-io.stdin.read lowered toks' at letters render
+io.stdin.read lowered toks' at unlabeled letters render

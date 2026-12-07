@@ -26,6 +26,24 @@ fn run(args: &[&str], input: &str) -> String {
     String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
 }
 
+/// What march8 says on its error stream, given its arguments and its input.
+fn said(args: &[&str], input: &str) -> String {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_march8"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    String::from_utf8(child.wait_with_output().unwrap().stderr).unwrap()
+}
+
 fn show(src: &str) -> String {
     let mut s = Session::new();
     if let Err(e) = s.eval(src) {
@@ -82,10 +100,30 @@ fn lower_in_march_lowers_as_march8_does() {
                  f5: [ x y | ( x ) [ dup ] y ] . ;\nf6: [ x | ( _ x ) ] . ;\n\
                  f7: [ x | \"\\_ and \\_\" ] . ;\nf8: [ x | [ y | y ] . ] . ;\n\
                  f9: < a [ x | x 1 gt ] ? >. ;\nhalf: _ 2 / ;\n";
+    // Labels (doc/design/SYMBOLIC-FORTH.md 33): dropped from the first
+    // check, given to its guards after its types and to a body beginning
+    // with `|`, and a check's label written as its input's place.
+    let labels = "split-at: < text idx | string i64 >.
+          over over < text idx text idx >. upto < text idx string >. rot rot 1 + from ;
+        starts: < text pre | string string [ text length pre length ge ] ? >.
+          swap over length upto eq ;
+        numeric: < text | string integral? >. drop true ;
+        span: < text idx lo hi | string i64 i64 i64 [ idx text length gt ] ? >.
+          drop drop swap drop ;
+        all: < text lo hi
+          | string i64 i64 >. |
+          text 1 lo hi span text length 1 + eq ;
+        sum: < text lo hi | string i64 i64 >. | text length hi + < i64 >. ;
+        own: < text pre | string string [ x y | x y eq ] ? [ text pre eq ] ? >. drop drop 1 ;
+        mid: < text pre | string [ 1 0 gt ] ? string >. drop drop 2 ;
+        nest: < text | string >. dup [ x | x x ] . < text string string >. drop drop ;
+        rec: < rd | parse >. { size: < i64 > ; } drop < parse >. ;
+        spaced: < text idx | string i64 > . over over < text idx text idx > . drop drop ;\n";
     let itself = include_str!("../compiler/lower.march");
     for src in [
         include_str!("../core/core.march"),
         names,
+        labels,
         include_str!("../examples/door.march"),
         include_str!("../examples/summary.march"),
         include_str!("../examples/syllogism.march"),
@@ -104,6 +142,55 @@ fn lower_in_march_lowers_as_march8_does() {
         ),
         low + "<0>\n"
     );
+}
+
+#[test]
+fn lower_in_march_refuses_labels_as_march8_does() {
+    // The same refusals, in the same words, but where: compiler/lower.march
+    // counts no columns.
+    let lower = format!("{}/compiler/lower.march", env!("CARGO_MANIFEST_DIR"));
+    for (src, msg) in [
+        (
+            "ff: < x idx | string i64 >. ;",
+            "`x` is one letter, a type variable in a check",
+        ),
+        (
+            "ff: < text text | string i64 >. ;",
+            "`text` labels two of the inputs",
+        ),
+        (
+            "ff: < text [ x ] | string i64 >. ;",
+            "only labels come before a check's `|`",
+        ),
+        (
+            "ff: < | string >. ;",
+            "a check's `|` comes after the labels of its inputs",
+        ),
+        (
+            "ff: < text | string >. dup [ < text >. ] dip drop ;",
+            "which a check sees in the body's own code, not inside a bracket of it",
+        ),
+        (
+            "ff: < text pre | string [ text length 0 gt ] ? string >. drop drop true ;",
+            "a guard sees the labels after all the inputs' types",
+        ),
+        (
+            "ff: < text idx | string i64 >. drop < text >. ;",
+            "a body's last check says what it leaves, types, and `text` is a label",
+        ),
+        (
+            "ff: < string >. | drop 0 ;",
+            "a body's `|` comes right after its first check",
+        ),
+        (
+            "ff: < string >. < text | string >. ;",
+            "a signature labels its inputs only as a body's first check",
+        ),
+    ] {
+        assert!(said(&["lower"], src).contains(msg), "{src}");
+        let e = said(&["--fuel", "100000000000", &lower], src);
+        assert!(e.contains(msg), "{src}: {e}");
+    }
 }
 
 #[test]

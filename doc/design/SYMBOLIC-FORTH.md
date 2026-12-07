@@ -1912,8 +1912,18 @@ Settled (Thomas, 2026-10-15):
     names (31); a guard before a type sees none, and one using them is
     refused; a label in the last check, which `;` reads as what the body
     leaves, is refused; a label is refused as a type's name only where a
-    source is compiled, not by `march8 lower`, which has no types; and
-    `compiler/lower.march`, the reader in March, does not read labels yet.
+    source is compiled, not by `march8 lower`, which has no types.
+
+    `compiler/lower.march`, the reader in March, reads labels too
+    (2026-12-06), in a pass of its own on the tokens, before its letters,
+    and writes what `march8 lower` writes, to the byte, its refusals in
+    the same words, less the columns it does not count. March builds no
+    mutual recursion yet, so the pass is one loop that keeps jobs: each
+    bracket it opens leaves one for its `]`, and a labeled body one for
+    where its code in its labels ends, at its last check. A copy of the
+    file with 13 of its clauses written with labels lowers itself, the
+    core and the examples as march8 does. The file uses none yet: whether
+    its bodies that use names are written with labels is Thomas's to say.
 
 Open: for rules (25), what a group that may not match leaves,
 refused for now, and how an import names one alone; and the symbol for

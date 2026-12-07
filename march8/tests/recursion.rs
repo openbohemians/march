@@ -2,6 +2,7 @@
 //! types inside its own application is compiled as an instance, a word of
 //! its own; its calls to itself are typed by a ghost, the results of the
 //! alternatives that finish without recursing (doc/design/TYPES.md 2.7).
+//! Instances that apply one another are a group, one word.
 use march8::{Kind, Op, Session, machine};
 
 fn session(pieces: &[&str]) -> Result<Session, Kind> {
@@ -110,4 +111,96 @@ fn recursion_needs_a_case_that_finishes() {
         s.eval("1 loop").unwrap_err().kind,
         Kind::Run(machine::Error::Fuel)
     );
+}
+
+/// Two words each applying itself and the other: the second's instance,
+/// compiled inside the first's, applies the first, so the two are a group,
+/// one word, the first's code and then the second's (docs/MACHINE.md,
+/// "Mutual recursion").
+const PAIR: &str = "aa: < i64 [ 0 eq ] ? >. drop 1 ;
+    bb: < i64 [ 0 eq ] ? >. drop 1 ;
+    aa: < i64 >. 1 -+ dup aa swap bb + < i64 >. ;
+    bb: < i64 >. 1 -+ dup bb swap aa + < i64 >. ;";
+
+#[test]
+fn instances_that_apply_each_other_are_one_word() {
+    assert_eq!(cells(&[PAIR, "10 aa 10 bb 0 aa"]).unwrap(), [1024, 1024, 1]);
+    assert_eq!(cells(&[PAIR, "7", "bb"]).unwrap(), [128]);
+    // `aa` calls `bb`'s word, in which `aa` is laid out after `bb`, called
+    // from where its code begins.
+    let mut s = session(&[PAIR]).unwrap();
+    let c = s.compile("10 bb").unwrap().0;
+    let Op::Tail(cid) = c[1] else { panic!("{c:?}") };
+    let Some(march8::Blob::Code(b)) = s.machine.blob(&cid) else {
+        panic!("no word")
+    };
+    let ops = march8::code::decode(b).unwrap();
+    assert!(ops.contains(&Op::Recur), "{ops:?}");
+    assert!(ops.iter().any(|o| matches!(o, Op::RecurAt(_))), "{ops:?}");
+    // Without outputs, typed by the clauses that finish.
+    let pair = PAIR.replace(" < i64 >. ;", " ;");
+    assert_eq!(cells(&[&pair, "10 aa 10 bb"]).unwrap(), [1024, 1024]);
+}
+
+#[test]
+fn a_group_waits_for_its_results_types() {
+    // `bb`, inside `aa`'s instance, applies `aa` before any of `aa`'s
+    // clauses has finished: that alternative of `aa` waits, as one applying
+    // `aa` itself would, and is compiled once the base has typed it.
+    let pair = "aa: < i64 >. drop 1 ;
+        bb: < i64 >. drop 1 ;
+        aa: < i64 [ 0 gt ] ? >. 1 -+ dup bb swap aa + ;
+        bb: < i64 [ 0 gt ] ? >. 1 -+ dup aa swap bb + ;";
+    assert_eq!(cells(&[pair, "10 aa 10 bb 0 aa"]).unwrap(), [1024, 1024, 1]);
+}
+
+#[test]
+fn three_in_a_ring_are_one_word() {
+    let ring = "xa: < i64 [ 0 eq ] ? >. drop 0 ;
+        xb: < i64 [ 0 eq ] ? >. drop 0 ;
+        xc: < i64 [ 0 eq ] ? >. drop 0 ;
+        xa: < i64 >. 1 -+ dup xa swap xb + 1 + < i64 >. ;
+        xb: < i64 >. 1 -+ dup xb swap xc + 1 + < i64 >. ;
+        xc: < i64 >. 1 -+ dup xc swap xa + 1 + < i64 >. ;";
+    assert_eq!(cells(&[ring, "8 xa 8 xb 8 xc"]).unwrap(), [255, 255, 255]);
+}
+
+#[test]
+fn calls_within_a_group_are_tail_calls() {
+    // Three million calls back and forth, far past the machine's 16384
+    // return frames.
+    let pp = "ping: < i64 i64 [ 0 eq ] ? >. drop ;
+        pong: < i64 i64 [ 0 eq ] ? >. drop ;
+        ping: < i64 i64 [ 3 mod 0 eq ] ? >. 1 -+ swap 1 + swap pong ;
+        pong: < i64 i64 [ 3 mod 0 eq ] ? >. 1 -+ swap 2 + swap ping ;
+        ping: < i64 i64 >. 1 -+ ping ;
+        pong: < i64 i64 >. 1 -+ pong ;";
+    let mut s = session(&[pp]).unwrap();
+    s.fuel = 200_000_000;
+    s.eval("0 3000000 ping").unwrap();
+    assert_eq!(s.machine.stack, [1_500_000]);
+}
+
+#[test]
+fn a_descent_over_records_is_a_group() {
+    // How deep brackets nest: `walk` applies `item` and itself, `item`
+    // applies `walk` and itself, on a record of counted values.
+    let nest = r#"rd: { toks: < string ary > ; pos: < i64 > ; cur: < i64 > ; top: < i64 > ; } ;
+        adv: < rd >. dup pos' at 1 + pos' swap put ;
+        here: < rd >. dup toks' at swap pos' at at ;
+        ended: < rd >. dup toks' at length swap pos' at lt? ;
+        deeper: < rd >. dup cur' at 1 + cur' swap put
+          dup dup cur' at swap top' at max top' swap put ;
+        shallower: < rd >. dup cur' at 1 -+ cur' swap put ;
+        walk: < rd [ ended ] ? >. ;
+        walk: < rd [ here "]" eq ] ? >. ;
+        item: < rd >. adv ;
+        item: < rd [ here "," eq ] ? >. adv item ;
+        item: < rd [ here "[" eq ] ? >. adv deeper walk shallower adv ;
+        walk: < rd >. item walk ;
+        depth: < string >. words 1 0 0 { toks: _ pos: _ cur: _ top: _ } < rd >.
+          walk top' at ;"#;
+    let tests = r#""a [ b , , [ c [ d ] ] , e ] [ f ]" depth
+        "x y z" depth "[ [ [ [ [ ] ] ] ] ]" depth"#;
+    assert_eq!(cells(&[nest, tests]).unwrap(), [3, 0, 5]);
 }

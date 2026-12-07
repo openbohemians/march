@@ -41,8 +41,9 @@ pub enum Kind {
     /// An effect where none is allowed: a guard that writes.
     Effect,
     /// Inside the compiler only: a recursive call whose results' types are
-    /// not known yet (docs/MACHINE.md, "Recursion").
-    Ghost,
+    /// not known yet, to the `n`th instance being compiled (docs/MACHINE.md,
+    /// "Recursion").
+    Ghost(usize),
     /// Inside the compiler only: a family applied again to the same types
     /// inside its own application, unwinding to that application, the
     /// `n`th, to make it an instance.

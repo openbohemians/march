@@ -1917,8 +1917,9 @@ Settled (Thomas, 2026-10-15):
     `compiler/lower.march`, the reader in March, reads labels too
     (2026-12-06), in a pass of its own on the tokens, before its letters,
     and writes what `march8 lower` writes, to the byte, its refusals in
-    the same words, less the columns it does not count. March builds no
-    mutual recursion yet, so the pass is one loop that keeps jobs: each
+    the same words, less the columns it does not count. March built no
+    mutual recursion then (it was built the same day, march8/docs/MACHINE.md,
+    "Mutual recursion"), so the pass is one loop that keeps jobs: each
     bracket it opens leaves one for its `]`, and a labeled body one for
     where its code in its labels ends, at its last check. A copy of the
     file with 13 of its clauses written with labels lowers itself, the

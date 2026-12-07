@@ -158,6 +158,9 @@ pub enum Ins {
     Jump(u32),
     /// A branch to a label if the value on top, taken, is 0.
     JumpZero(u32),
+    /// A call to the instance whose code begins at a label, in the same
+    /// word: itself, or another of its group.
+    Enter(u32),
 }
 
 /// A guard in a signature: a word that looks at `arity` inputs, from input
@@ -629,13 +632,34 @@ enum Outcome {
 }
 
 /// An instance being compiled: a family, its input types, and the types of
-/// its results when it calls itself, once known.
+/// its results when it calls itself, once known. Instances that apply one
+/// another while they are being compiled are a group, compiled as one word,
+/// the outermost's: each of the others joins it, its code laid out after the
+/// outermost's from a label, where a call to it goes (docs/MACHINE.md,
+/// "Mutual recursion").
 struct Frame {
     name: Rc<str>,
     ins: Vec<Type>,
     ghost: Option<Vec<Type>>,
     /// Whether a recursive call used the ghost.
     used: bool,
+    /// The label its code begins at.
+    entry: u32,
+    /// The instance further out, still being compiled, whose group it joins.
+    join: Option<usize>,
+    /// The code of the instances that have joined its group, each from its
+    /// label.
+    members: Vec<Ins>,
+    /// Those instances: each one's family and types, label, results and
+    /// effects.
+    joined: Vec<(Key, u32, Vec<Type>, Effects)>,
+}
+
+/// Where a call to an instance goes: a word of its own, or a label in the
+/// word of the group it has joined.
+enum Target {
+    Word(Cid),
+    Group(u32),
 }
 
 /// What the effect pass knows of a value.
@@ -4356,16 +4380,7 @@ impl Stage {
             .rposition(|f| f.name == *name && f.ins == types)
             .filter(|_| !unfolds)
         {
-            if i + 1 == self.frames.len() {
-                return self.recur(arity);
-            }
-            return Err(self.err(
-                Kind::Limit,
-                format!(
-                    "`{name}` is applied inside an instance it calls: \
-                     mutual recursion is not built yet"
-                ),
-            ));
+            return self.recur(i, arity);
         }
         let key = (name.clone(), types);
         if let Some(i) = self.active.iter().position(|k| *k == key)
@@ -4686,8 +4701,9 @@ impl Stage {
                 .flatten()
                 .filter_map(|a| a.stack.as_deref())
                 .collect();
+            let depth = self.frames.len() - 1;
             if done.is_empty() {
-                return Err(Error::new(Kind::Ghost, Some(at), name.to_string()));
+                return Err(Error::new(Kind::Ghost(depth), Some(at), name.to_string()));
             }
             let ghost = self.ghost(&done, base);
             self.frames.last_mut().expect("an instance").ghost = Some(ghost);
@@ -4695,7 +4711,7 @@ impl Stage {
                 let (cand, guarded) = order[i].clone();
                 match self.alternative(name, &cand, guarded, i == 0, &snapshot, at, top)? {
                     Outcome::Taken(alt, _) => alts[i] = Some(alt),
-                    _ => return Err(Error::new(Kind::Ghost, Some(at), name.to_string())),
+                    _ => return Err(Error::new(Kind::Ghost(depth), Some(at), name.to_string())),
                 }
             }
         }
@@ -4814,7 +4830,9 @@ impl Stage {
         let sure = guarded && test == Some(true);
         // One that fails ends in its trap, and leaves nothing.
         let stack = match r {
-            Err(e) if top && e.kind == Kind::Ghost => return Ok(Outcome::Waits(sure)),
+            Err(e) if top && e.kind == Kind::Ghost(self.frames.len() - 1) => {
+                return Ok(Outcome::Waits(sure));
+            }
             Err(e) if e.kind == Kind::Fails => None,
             Err(e) => return Err(e),
             Ok(()) => Some(self.stack.clone()),
@@ -5050,20 +5068,17 @@ impl Stage {
             .iter()
             .rposition(|f| f.name == *name && f.ins == ins)
         {
-            if i + 1 == self.frames.len() {
-                return self.recur(arity);
-            }
-            return Err(self.err(
-                Kind::Limit,
-                format!("`{name}` is applied inside an instance it calls: mutual recursion is not built yet"),
-            ));
+            return self.recur(i, arity);
         }
         let at = self.pos;
-        let (cid, outs, effects) = self.instance(name, ins, arity, at)?;
+        let (to, outs, effects) = self.instance(name, ins, arity, at)?;
         self.effects |= effects;
         self.pos = at;
         self.materialize_top(arity)?;
-        self.emit(Op::Call(cid));
+        match to {
+            Target::Word(cid) => self.emit(Op::Call(cid)),
+            Target::Group(entry) => self.code.push(Ins::Enter(entry)),
+        }
         self.stack.truncate(base);
         for t in outs {
             self.push(t, Val::Run);
@@ -5071,16 +5086,20 @@ impl Stage {
         Ok(())
     }
 
-    /// A call inside an instance to itself. Its results have the ghost's
-    /// types, if they are known yet.
-    fn recur(&mut self, arity: usize) -> Result<()> {
+    /// A call inside an instance to itself, or to one further out that is
+    /// still being compiled, the `i`th, whose group those between then join.
+    /// Its results have the ghost's types, if they are known yet.
+    fn recur(&mut self, i: usize, arity: usize) -> Result<()> {
         self.materialize_top(arity)?;
-        let f = self.frames.last_mut().expect("an instance");
+        self.join_from(i);
+        let pos = self.pos;
+        let f = &mut self.frames[i];
         let Some(ghost) = f.ghost.clone() else {
-            return Err(Error::new(Kind::Ghost, Some(self.pos), f.name.to_string()));
+            return Err(Error::new(Kind::Ghost(i), Some(pos), f.name.to_string()));
         };
         f.used = true;
-        self.emit(Op::Recur);
+        let entry = f.entry;
+        self.code.push(Ins::Enter(entry));
         self.stack.truncate(self.stack.len() - arity);
         for t in ghost {
             self.push(t, Val::Run);
@@ -5088,21 +5107,40 @@ impl Stage {
         Ok(())
     }
 
+    /// Every instance being compiled inside the `i`th joins its group.
+    fn join_from(&mut self, i: usize) {
+        for f in &mut self.frames[i + 1..] {
+            f.join = Some(f.join.map_or(i, |j| j.min(i)));
+        }
+    }
+
     /// Compiles a family for input types as a word of its own, once: the
     /// family resolved on values at run time of those types, guards and all.
     /// Its results' types, for its calls to itself, are those its signature
     /// promises, or else those the alternatives that finish first leave; if
     /// the code it compiles leaves others, it is compiled again with them.
+    /// One that applies an instance further out still being compiled joins
+    /// that one's group, and is not a word of its own.
     fn instance(
         &mut self,
         name: &Rc<str>,
         ins: Vec<Type>,
         arity: usize,
         at: Pos,
-    ) -> Result<(Cid, Vec<Type>, Effects)> {
+    ) -> Result<(Target, Vec<Type>, Effects)> {
         let key = (name.clone(), ins.clone());
-        if let Some(r) = self.instances.get(&key) {
-            return Ok(r.clone());
+        if let Some((cid, outs, effects)) = self.instances.get(&key) {
+            return Ok((Target::Word(*cid), outs.clone(), *effects));
+        }
+        let found = self.frames.iter().enumerate().rev().find_map(|(i, f)| {
+            f.joined
+                .iter()
+                .find(|m| m.0 == key)
+                .map(|m| (i, m.1, m.2.clone(), m.3))
+        });
+        if let Some((i, entry, outs, effects)) = found {
+            self.join_from(i);
+            return Ok((Target::Group(entry), outs, effects));
         }
         if self.frames.len() >= 16 {
             return Err(self.err(Kind::Limit, "instances nested more than 16 deep"));
@@ -5129,11 +5167,17 @@ impl Stage {
             std::mem::replace(&mut self.handled, 0),
         );
         let ghost = self.promised(name);
+        let depth = self.frames.len();
+        let entry = self.label();
         self.frames.push(Frame {
             name: name.clone(),
             ins: ins.clone(),
             ghost,
             used: false,
+            entry,
+            join: None,
+            members: Vec::new(),
+            joined: Vec::new(),
         });
         let names: Vec<_> = ins.iter().map(|&t| self.types.name(t)).collect();
         let names = names.join(" ");
@@ -5145,6 +5189,9 @@ impl Stage {
             self.literals.clear();
             self.active.clear();
             self.effects = 0;
+            let f = self.frames.last_mut().expect("this instance");
+            f.members.clear();
+            f.joined.clear();
             let r = self.resolve(name, arity, at, true).and_then(|()| {
                 for i in 0..self.stack.len() {
                     self.materialize(i)?;
@@ -5172,7 +5219,7 @@ impl Stage {
                     }
                     break Ok(outs);
                 }
-                Err(e) if e.kind == Kind::Ghost => {
+                Err(e) if e.kind == Kind::Ghost(depth) => {
                     break Err(Error::new(
                         Kind::Mismatch,
                         Some(at),
@@ -5188,7 +5235,7 @@ impl Stage {
         };
         let code = std::mem::take(&mut self.code);
         let effects = self.effects;
-        self.frames.pop();
+        let f = self.frames.pop().expect("this instance");
         (
             self.stack,
             self.code,
@@ -5202,9 +5249,21 @@ impl Stage {
             self.handled,
         ) = saved;
         let outs = r?;
-        let (_, cid) = self.seal(code);
+        // Its code from its label, then that of the instances that joined it.
+        let mut all = vec![Ins::Label(f.entry)];
+        all.extend(code);
+        all.extend(f.members);
+        if let Some(j) = f.join {
+            let g = &mut self.frames[j];
+            g.members.push(Ins::Op(Op::Return));
+            g.members.extend(all);
+            g.joined.extend(f.joined);
+            g.joined.push((key, f.entry, outs.clone(), effects));
+            return Ok((Target::Group(f.entry), outs, effects));
+        }
+        let (_, cid) = self.seal(all);
         self.instances.insert(key, (cid, outs.clone(), effects));
-        Ok((cid, outs, effects))
+        Ok((Target::Word(cid), outs, effects))
     }
 
     /// The outputs a family's signature promises for the values on top, if
@@ -5250,6 +5309,10 @@ impl Stage {
                 Ins::Label(_) => {}
                 Ins::Jump(l) => ops.push(Op::Branch(at[&l])),
                 Ins::JumpZero(l) => ops.push(Op::ZeroBranch(at[&l])),
+                Ins::Enter(l) => ops.push(match at[&l] {
+                    0 => Op::Recur,
+                    n => Op::RecurAt(n),
+                }),
             }
         }
         ops.push(Op::Return);
@@ -5258,6 +5321,7 @@ impl Stage {
                 match &ops[i] {
                     Op::Call(c) => ops[i] = Op::Tail(*c),
                     Op::Recur => ops[i] = Op::TailRecur,
+                    Op::RecurAt(n) => ops[i] = Op::TailRecurAt(*n),
                     _ => {}
                 }
             }

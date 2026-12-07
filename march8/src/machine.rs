@@ -99,6 +99,8 @@ enum Instruction {
     ZeroBranch(usize),
     Recur,
     TailRecur,
+    RecurAt(usize),
+    TailRecurAt(usize),
     Data(u64, usize),
     Tail(usize),
 }
@@ -1073,6 +1075,8 @@ impl Machine {
                 Op::ZeroBranch(n) => Instruction::ZeroBranch(n as usize),
                 Op::Recur => Instruction::Recur,
                 Op::TailRecur => Instruction::TailRecur,
+                Op::RecurAt(n) => Instruction::RecurAt(n as usize),
+                Op::TailRecurAt(n) => Instruction::TailRecurAt(n as usize),
                 Op::Data(c) => {
                     if !matches!(self.blobs.get(&c), Some(Blob::Data(_))) {
                         return Err(Error::InvalidCode);
@@ -1228,6 +1232,20 @@ impl Machine {
                     self.scratch.truncate(base);
                     self.marks.truncate(mbase);
                     ip = 0;
+                }
+                Instruction::RecurAt(n) => {
+                    if returns.len() >= 16384 {
+                        return Err(Error::Stack);
+                    }
+                    returns.push((word, ip, base, mbase));
+                    base = self.scratch.len();
+                    mbase = self.marks.len();
+                    ip = n;
+                }
+                Instruction::TailRecurAt(n) => {
+                    self.scratch.truncate(base);
+                    self.marks.truncate(mbase);
+                    ip = n;
                 }
                 Instruction::Tail(w) => {
                     // The current word is finished: its scratch values and marks go.

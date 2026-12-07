@@ -414,6 +414,12 @@ pub enum Op {
     /// `Recur` in tail position: the current word starts again in its own
     /// frame, so a loop written as recursion runs in constant space.
     TailRecur,
+    /// A call to the current word from a position in it: an instance of a
+    /// group of mutually recursive ones, compiled as one word, calling
+    /// another of the group, or itself, where its code begins.
+    RecurAt(u32),
+    /// `RecurAt` in tail position.
+    TailRecurAt(u32),
 }
 impl Op {
     pub fn encode(&self, out: &mut Vec<u8>) {
@@ -436,11 +442,12 @@ impl Op {
                 });
                 out.extend(c);
             }
-            Self::Branch(n) | Self::ZeroBranch(n) => {
-                out.push(if matches!(self, Self::Branch(_)) {
-                    5
-                } else {
-                    6
+            Self::Branch(n) | Self::ZeroBranch(n) | Self::RecurAt(n) | Self::TailRecurAt(n) => {
+                out.push(match self {
+                    Self::Branch(_) => 5,
+                    Self::ZeroBranch(_) => 6,
+                    Self::RecurAt(_) => 12,
+                    _ => 13,
                 });
                 out.extend(n.to_le_bytes());
             }
@@ -483,6 +490,8 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Op>, Error> {
             9 => Op::Tail(r.array()?),
             10 => Op::Float(r.u64()?),
             11 => Op::TailRecur,
+            12 => Op::RecurAt(r.u32()?),
+            13 => Op::TailRecurAt(r.u32()?),
             _ => return Err(Error::InvalidCode),
         });
     }
@@ -490,7 +499,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Op>, Error> {
         return Err(Error::InvalidCode);
     }
     for op in &ops {
-        if let Op::Branch(n) | Op::ZeroBranch(n) = op
+        if let Op::Branch(n) | Op::ZeroBranch(n) | Op::RecurAt(n) | Op::TailRecurAt(n) = op
             && *n as usize >= ops.len()
         {
             return Err(Error::InvalidCode);

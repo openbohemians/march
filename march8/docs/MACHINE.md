@@ -1060,6 +1060,8 @@ and makes it a call to an **instance**:
   to itself, `recur`.
 - Recursion through other words is found the same way. Only recursion
   needs an instance; every other word is inlined, so folding is unchanged.
+  Two words that apply each other are one instance when only one of them
+  applies itself: the other is inlined in it.
 - Its inputs are values at run time, symbols among them: a rule that asks
   its own family again, `is: < x Mortal >. drop Human is ;`, is a
   word testing symbols as it runs. Known inputs do not unfold through
@@ -1093,6 +1095,43 @@ promises outputs, a check last in its body, `< i64 >.`: then it is a loop.
 **Tail calls.** A call followed only by a return, perhaps after branches,
 is a tail call, and a call to itself one in its own frame, so recursion that
 loops runs in constant space: a million levels of `sumto`.
+
+**Mutual recursion** (built 2026-12-06). An instance compiled inside
+another's, as `bb`'s inside `aa`'s, that applies the outer one while it is
+still being compiled cannot be a word of its own: each word names the other
+by its content identity, and neither identity is known before the other.
+So the instances are a **group**, compiled as one word, the outermost's:
+
+- An instance that applies one further out still being compiled joins that
+  one's group, and so does every instance being compiled between them, as
+  each of those applies the next. One that applies an instance already in a
+  group joins it too.
+- The group's word is the outermost instance's code, then each member's,
+  each from a label, after a return. A call inside the group to a member is
+  `recur-at n`, `recur` from position `n`, the member's first operation; a
+  call to the outermost is `recur`, as before. In tail position each is a
+  jump in its own frame, so a group that loops runs in constant space.
+- Outside, the group is called as the outermost instance, by its identity.
+  A member is not a word of its own: a word applying `bb` later, outside
+  `aa`, compiles `bb`'s instance, which `aa` then joins. This is the cycle
+  STORE.md names, hashed as one group with references inside it by
+  position.
+- A member applying the outermost before its results' types are known
+  waits, as a recursive alternative does, until the outermost's clauses
+  that finish have typed it.
+
+```
+aa: < i64 [ 0 eq ] ? >. drop 1 ;
+bb: < i64 [ 0 eq ] ? >. drop 1 ;
+aa: < i64 >. 1 -+ dup aa swap bb + < i64 >. ;
+bb: < i64 >. 1 -+ dup bb swap aa + < i64 >. ;     bb's word:
+                                                   0  dup 0 eq 0branch 7 …
+                                                  10  recur          bb
+                                                  12  recur-at 15    aa
+                                                  15  dup 0 eq 0branch 22 …
+                                                  25  recur-at 15    aa
+                                                  27  recur          bb
+```
 
 ```
 march8 --code '5 fact.'      source:  5  tail fact-i64
@@ -1234,7 +1273,10 @@ sets aside become the one operation they come to, `[ dup ] dip swap` the
 machine's `over` and `[ swap ] dip swap` its `rot`, so stack words defined
 in March cost what primitives did. A final call becomes a tail call, and a
 return ends the word. Code is content-addressed as in march7,
-in its own domain, `march8/code/v1`.
+in its own domain, `march8/code/v1`. A group of instances that apply one
+another is one word, and a call inside it to a member is `recur-at n`, a
+call to the word from position `n`, `tail-recur-at n` in tail position
+("Mutual recursion", above).
 
 The machine is march7's, with fifty-seven primitives added: `pick`; checked
 signed `i64+`, `i64-`, `i64*`, `i64-quot` and `i64-rem`, which trap on
@@ -1680,8 +1722,9 @@ repo's root.
   the last bit), and with no overflow negating the least i64. Until then
   `-+` and `/*` are each one word.
 
-- **Mutual recursion** between instances, which would make a cycle of
-  content identities; and words used before they are defined.
+- **Words used before they are defined.** Two words apply each other
+  only as families do, a clause added after the word it applies
+  ("Mutual recursion", above).
 - **Sharing large words** that are not recursive, as instances, to save code:
   everything else is inlined, which is fast and folds constants, but grows
   code. An instance keyed by its known inputs as well as its types, returning

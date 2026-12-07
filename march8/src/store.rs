@@ -645,6 +645,116 @@ pub fn outline(src: &str) -> Result<Vec<Written>> {
         .collect())
 }
 
+/// A source with words put in it (`march8 put`): each word's clauses where
+/// the first clause of the word at its path is, that word's clauses and
+/// the comments just above them taken out, or after everything if the
+/// source has no word there; everything else as it was, byte for byte.
+/// Gives the source and each word's path, with whether it was there. A
+/// comment on its own has no word to go with, and `main`, the code outside
+/// the clauses, is in pieces between them: neither is put.
+pub fn put_words(src: &str, items: &[Written]) -> Result<(String, Vec<(String, bool)>)> {
+    let raw = read::read(src, &Symbols::standard())?;
+    let lines: Vec<&str> = src.split('\n').collect();
+    let mut starts = Vec::with_capacity(lines.len() + 1);
+    let mut at = 0;
+    for l in &lines {
+        starts.push(at);
+        at += l.len() + 1;
+    }
+    // The byte at a line's column, counted from 1, or the line's end.
+    let byte = |line: u32, col: u32| -> usize {
+        let l = lines[line as usize - 1];
+        starts[line as usize - 1]
+            + l.char_indices()
+                .nth(col as usize - 1)
+                .map_or(l.len(), |(i, _)| i)
+    };
+    // Each clause's place: from its comment, or its name, to its `;`, or
+    // the comment after it on its line.
+    let mut taken = vec![false; lines.len() + 2];
+    let mut places: Vec<(Rc<str>, usize, usize)> = Vec::new();
+    for (name, a, b) in stage::definition_spans(&raw) {
+        let (from, to) = (raw[a].pos, raw[b].pos);
+        let above = comment_lines(&lines, from, &mut taken);
+        let start = match above.is_empty() {
+            true => byte(from.line, from.col),
+            false => starts[above.start],
+        };
+        let mut end = byte(to.line, to.col + 1);
+        let line_end = starts[to.line as usize - 1] + lines[to.line as usize - 1].len();
+        if src[end..line_end].trim_start().starts_with("--") {
+            end = line_end - (src[end..line_end].len() - src[end..line_end].trim_end().len());
+        }
+        places.push((name, start, end));
+    }
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut appended = String::new();
+    let mut done: Vec<(String, bool)> = Vec::new();
+    for item in items {
+        let (path, clauses) = match item {
+            Written::Break => continue,
+            Written::Note(n) => {
+                return Err(format!(
+                    "the comment `-- {}` is on its own, with no word to go with: put it just \
+                     above a clause",
+                    n.lines().next().unwrap_or_default()
+                )
+                .into());
+            }
+            Written::Word { path, clauses } => (path, clauses),
+        };
+        if path == MAIN {
+            return Err(
+                "`main`, the code outside the clauses, is in pieces between them, \
+                        and is not put"
+                    .into(),
+            );
+        }
+        if done.iter().any(|d| &d.0 == path) {
+            return Err(format!("`{path}` is given twice").into());
+        }
+        let mut text = outlined(std::slice::from_ref(item));
+        text.pop();
+        let mine: Vec<&(Rc<str>, usize, usize)> = places.iter().filter(|p| &*p.0 == path).collect();
+        done.push((path.clone(), !mine.is_empty()));
+        let Some((first, rest)) = mine.split_first() else {
+            if !clauses.is_empty() {
+                appended.push_str(&text);
+                appended.push('\n');
+            }
+            continue;
+        };
+        edits.push((first.1, first.2, text));
+        for &&(_, start, end) in rest {
+            // A clause on lines of its own goes with its lines.
+            let line_start = src[..start].rfind('\n').map_or(0, |i| i + 1);
+            let line_end = src[end..].find('\n').map_or(src.len(), |i| end + i);
+            if src[line_start..start].trim().is_empty() && src[end..line_end].trim().is_empty() {
+                let past = (line_end + 1).min(src.len());
+                edits.push((line_start, past, String::new()));
+            } else {
+                edits.push((start, end, String::new()));
+            }
+        }
+    }
+    edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+    let mut out = src.to_string();
+    for (start, end, text) in edits {
+        out.replace_range(start..end, &text);
+    }
+    if !appended.is_empty() {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if !out.trim().is_empty() && !out.ends_with("\n\n") {
+            out.push('\n');
+        }
+        out.push_str(&appended);
+    }
+    outline(&out)?;
+    Ok((out, done))
+}
+
 /// An outline written as March, as `Store::export` writes a store.
 pub fn outlined(items: &[Written]) -> String {
     let mut out = String::new();
@@ -1355,26 +1465,33 @@ fn uncommented(line: &str) -> String {
 /// The `--` lines just above a place first on its line, taken as its
 /// comment.
 fn comment_above(lines: &[&str], at: Pos, taken: &mut [bool]) -> String {
-    let line = lines[at.line as usize - 1];
+    lines[comment_lines(lines, at, taken)]
+        .iter()
+        .map(|l| uncommented(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Where the `--` lines just above a place first on its line are, counted
+/// from 0, taken; none if it is not first on its line.
+fn comment_lines(lines: &[&str], at: Pos, taken: &mut [bool]) -> std::ops::Range<usize> {
+    let below = at.line as usize - 1;
+    let line = lines[below];
     if !line
         .chars()
         .take(at.col as usize - 1)
         .all(char::is_whitespace)
     {
-        return String::new();
+        return below..below;
     }
-    let mut top = at.line as usize - 1;
+    let mut top = below;
     while top > 0 && is_comment(lines[top - 1]) && !taken[top] {
         top -= 1;
     }
     for t in &mut taken[top + 1..at.line as usize] {
         *t = true;
     }
-    lines[top..at.line as usize - 1]
-        .iter()
-        .map(|l| uncommented(l))
-        .collect::<Vec<_>>()
-        .join("\n")
+    top..below
 }
 
 /// The root's order from the source's lines: each word where its first

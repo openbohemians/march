@@ -738,6 +738,18 @@ Writing it, `store export` turned out to write a `main` spanning a
 string of two lines twice, its lines not sorted before repeats were
 taken out; fixed for the store and the styles alike.
 
+One word (2026-12-06): `march8 fmt --word NAME` writes only that word,
+by its path, its clauses and their comments, in either style, from code
+or a record. `march8 put FILE` puts the words given it, code or a
+record, each where the first clause of the word at its path is, that
+word's clauses and the comments just above them taken out, and a word
+new to the file after the rest; all else in FILE stays as it was, byte
+for byte. Into a store, a `.store`, its text with them put is saved as
+`store add` saves it, each word keeping its id by its path, and putting
+what is there already adds no save. A comment on its own has no word to
+go with, and `main` is in pieces between the clauses: neither is put.
+No view shows a word's id yet, so a word is named by its path.
+
 Not built: a table style, the page's table as text; C0DATA (Thomas's
 co/c0-spec), as a style or as the store's own file; the page reading or
-writing a record; and a word given alone, by its id, and taken back.
+writing a record; and a word named by its id.

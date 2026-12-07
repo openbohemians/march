@@ -40,12 +40,21 @@ pub fn is_record(src: &str) -> bool {
     }
 }
 
-/// A source, March or a record, written in a style, `code` or `record`.
-pub fn styled(src: &str, style: &str) -> Result<String> {
-    let items = match is_record(src) {
-        true => read(src)?,
-        false => store::outline(src)?,
-    };
+/// A source, March or a record, written in a style, `code` or `record`:
+/// all of it, or only the words named, by their paths, in its order.
+pub fn styled(src: &str, style: &str, words: &[String]) -> Result<String> {
+    let mut items = outline_of(src)?;
+    if !words.is_empty() {
+        for w in words {
+            if !items
+                .iter()
+                .any(|i| matches!(i, Written::Word { path, .. } if path == w))
+            {
+                return Err(format!("no word `{w}` is defined here").into());
+            }
+        }
+        items.retain(|i| matches!(i, Written::Word { path, .. } if words.contains(path)));
+    }
     Ok(match style {
         "record" => write(&items),
         _ => {
@@ -54,6 +63,14 @@ pub fn styled(src: &str, style: &str) -> Result<String> {
             code
         }
     })
+}
+
+/// What a source, March or a record, holds, in its order.
+pub fn outline_of(src: &str) -> Result<Vec<Written>> {
+    match is_record(src) {
+        true => read(src),
+        false => store::outline(src),
+    }
 }
 
 /// A record as March, as `code` writes it.

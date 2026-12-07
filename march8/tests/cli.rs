@@ -431,6 +431,45 @@ fn a_store_keeps_its_saves() {
 }
 
 #[test]
+fn a_word_taken_out_and_put_back() {
+    // `fmt --word` gives one word, as code or a record; `put` puts words
+    // back in a file, or a store, saved, in place of those at their paths.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let file = dir.join("put.march");
+    let src = "-- squares\nsq: < i64 >. dup * ;\nquad: < i64 >. sq sq ;\n\n3 quad\n";
+    std::fs::write(&file, src).unwrap();
+    let f = file.to_str().unwrap();
+    let rec = march8(&["fmt", "--word", "sq", "--style", "record"], src);
+    assert_eq!(
+        rec,
+        "%YAML 2.0\n---\nsq:\n  takes: i64\n  body: dup *\n  comment: squares\n"
+    );
+    let edited = rec.replace("takes: i64", "names: val\n  takes: i64");
+    assert_eq!(march8(&["put", f], &edited), "put sq\n");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "-- squares\nsq: < val | i64 >. dup * ;\nquad: < i64 >. sq sq ;\n\n3 quad\n"
+    );
+    assert_eq!(march8(&[f], ""), "<1> 81\n");
+    // Into a store: a save, ids kept by path, and none if nothing changed.
+    let store = dir.join("put.store");
+    let _ = std::fs::remove_file(&store);
+    let s = store.to_str().unwrap();
+    march8(&["store", "add", f, s], "");
+    let said = march8(
+        &["put", s],
+        "sq: < val | i64 >. dup dup * * ;\ncube: < i64 >. dup sq * ;\n",
+    );
+    assert!(said.starts_with("put sq, added cube: save 2, "), "{said}");
+    assert_eq!(
+        march8(&["store", "changes", s], ""),
+        "save 1 to save 2: 1 added, 1 code, 2 carried\n  added    cube\n  code     sq, and its comment\n  carried  2 words, by what they apply:\n          main quad\n"
+    );
+    let again = march8(&["put", s], "sq: < val | i64 >. dup dup * * ;\n");
+    assert!(again.starts_with("put sq: save 2, "), "{again}");
+}
+
+#[test]
 fn a_word_renamed_in_a_store() {
     // `store rename` changes the word's name in the store's table alone;
     // the text shows it wherever it is applied (doc/design/STORE.md 14).

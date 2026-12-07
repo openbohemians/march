@@ -69,7 +69,11 @@ const USAGE: &str =
        march8 fmt --style code | --style record
                               writes stdin, March or a record, as March the way the store
                               writes it, or as a record: YAML 2.0, each word a mapping of
-                              its names, takes, context, leaves, body and comment
+                              its names, takes, context, leaves, body and comment;
+                              --word NAME, only that word, by its path, code if no style
+       march8 put FILE        puts the words in stdin, March or a record, into FILE, each
+                              in place of the word at its path, or after the rest if FILE
+                              has none, and FILE otherwise as it was; into a store, saved
        march8 lower           writes High Stack, `.march`, as Low Stack, `.s4`, stdin to stdout
        march8 view            shows each clause defined in stdin, with the types on the
                               stack after each step of its body
@@ -113,16 +117,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().map(String::as_str) == Some("fmt") {
         args.next();
-        let style = match (args.next().as_deref(), args.next().as_deref()) {
-            (None, _) => None,
-            (Some("--style"), Some(s @ ("code" | "record"))) => Some(s.to_string()),
-            _ => return Err("usage: march8 fmt [--style code | --style record]".into()),
-        };
+        let usage = "usage: march8 fmt [--style code | --style record] [--word NAME]...";
+        let (mut style, mut words) = (None, Vec::new());
+        while let Some(arg) = args.next() {
+            match (arg.as_str(), args.next()) {
+                ("--style", Some(s)) if s == "code" || s == "record" => style = Some(s),
+                ("--word", Some(w)) => words.push(w),
+                _ => return Err(usage.into()),
+            }
+        }
+        if !words.is_empty() && style.is_none() {
+            style = Some("code".to_string());
+        }
         let mut source = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)?;
         match style.as_deref() {
             None => print!("{}", march8::symbols::Symbols::standard().format(&source)),
-            Some(style) => print!("{}", march8::record::styled(&source, style)?),
+            Some(style) => print!("{}", march8::record::styled(&source, style, &words)?),
+        }
+        return Ok(());
+    }
+    // Words put into a file or a store in place of those at their paths.
+    if args.peek().map(String::as_str) == Some("put") {
+        args.next();
+        let (Some(file), None) = (args.next(), args.next()) else {
+            return Err("usage: march8 put FILE".into());
+        };
+        let mut source = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)?;
+        let items = march8::record::outline_of(&source)?;
+        let path = std::path::Path::new(&file);
+        let said = |done: &[(String, bool)]| {
+            done.iter()
+                .map(|(p, there)| match there {
+                    true => format!("put {p}"),
+                    false => format!("added {p}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if file.ends_with(".store") {
+            let text = march8::store::Store::load(path)?.export(true);
+            let (text, done) = march8::store::put_words(&text, &items)?;
+            let st = march8::store::add(path, &text)?;
+            let count = st.saves()?.len();
+            let hex: String = st.identity().iter().map(|b| format!("{b:02x}")).collect();
+            println!("{}: save {count}, {hex}", said(&done));
+        } else {
+            let text = std::fs::read_to_string(path)?;
+            let (text, done) = march8::store::put_words(&text, &items)?;
+            std::fs::write(path, text)?;
+            println!("{}", said(&done));
         }
         return Ok(());
     }

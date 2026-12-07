@@ -25,11 +25,11 @@ math.geo.area: < i64 >. dup * ;
 ";
 
 fn code(src: &str) -> String {
-    styled(src, "code").unwrap()
+    styled(src, "code", &[]).unwrap()
 }
 
 fn record(src: &str) -> String {
-    styled(src, "record").unwrap()
+    styled(src, "record", &[]).unwrap()
 }
 
 /// A source's record read back is its code, and a record written again
@@ -222,4 +222,93 @@ fn comments_and_blank_lines_are_kept() {
         "%YAML 2.0\n---\n# on its own\n\none:\n  body: 1\n  comment: above one\n\n# at the end\n"
     );
     assert_eq!(code(&r), src);
+}
+
+#[test]
+fn one_word_in_a_style() {
+    // `fmt --word NAME`: only that word, by its path, with all its clauses
+    // and their comments, from code or a record.
+    let words = |src: &str, style: &str, names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        styled(src, style, &names)
+    };
+    assert_eq!(
+        words(NS, "code", &["math.cube"]).unwrap(),
+        "math.cube: < i64 >. dup sq * ;\n"
+    );
+    assert_eq!(
+        words(NS, "record", &["math.sq"]).unwrap(),
+        "%YAML 2.0\n---\nmath:\n  sq:\n    takes: i64\n    body: dup *\n"
+    );
+    // Several, in the source's order, from a record as from code.
+    let both = words(LOWER, "code", &["upto", "part"]).unwrap();
+    assert!(both.starts_with("-- A string's characters"), "{both}");
+    assert!(
+        both.ends_with("upto: < string i64 >. 1 swap part ;\n"),
+        "{both}"
+    );
+    assert_eq!(
+        words(&record(LOWER), "code", &["upto", "part"]).unwrap(),
+        both
+    );
+    let e = words(NS, "code", &["math.nope"]).unwrap_err().to_string();
+    assert_eq!(e, "no word `math.nope` is defined here");
+}
+
+#[test]
+fn words_put_in_place() {
+    // `march8 put`: each word's clauses where the first of the word at its
+    // path were, its other clauses and their comments gone, a word new to
+    // the source after everything; all else as it was, byte for byte.
+    let src = "-- squares
+sq: < i64 >. dup * ;
+two: 2 ; -- a number
+-- squares of f64s
+sq: < f64 >. dup * ;
+three: 3 ;
+
+sq 4 two
+";
+    let given = "-- squares, any number
+sq: < num >. dup * ;
+four: 4 ;
+";
+    let items = store::outline(given).unwrap();
+    let (out, done) = store::put_words(src, &items).unwrap();
+    assert_eq!(
+        out,
+        "-- squares, any number
+sq: < num >. dup * ;
+two: 2 ; -- a number
+three: 3 ;
+
+sq 4 two
+
+four: 4 ;
+"
+    );
+    assert_eq!(
+        done,
+        [("sq".to_string(), true), ("four".to_string(), false)]
+    );
+    // A record is put as its code is.
+    let (from_record, _) =
+        store::put_words(src, &march8::record::read(&record(given)).unwrap()).unwrap();
+    assert_eq!(from_record, out);
+    // Put again, nothing changes.
+    assert_eq!(store::put_words(&out, &items).unwrap().0, out);
+    // A clause sharing its line keeps the line's other code.
+    let (out, _) = store::put_words(
+        "aa: 1 ; bb: 2 ; aa: 3 ;\n",
+        &store::outline("aa: 9 ;").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(out, "aa: 9 ; bb: 2 ; \n");
+    let refused = |given: &str| {
+        store::put_words(src, &store::outline(given).unwrap())
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(refused("1 2 +").starts_with("`main`, the code outside the clauses"));
+    assert!(refused("-- on its own\n\nsq: dup * ;").starts_with("the comment `-- on its own`"));
 }
